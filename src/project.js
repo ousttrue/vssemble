@@ -7,9 +7,9 @@ import { autoExpressions } from './expressions.js';
 import { autoSprings } from './springs.js';
 import { autoColliders } from './colliders.js';
 import { importVrm, isVrm1 } from './vrm-import.js';
-import { readLook } from './mtoon.js';
+import { readLook, slots } from './mtoon.js';
 import { isVrm0, migrateVrm0 } from './vrm0.js';
-import { defaultMeta, defaultLookAt } from './vrm.js';
+import { defaultMeta, defaultLookAt, imageMime } from './vrm.js';
 
 export async function openModel(name, buffer) {
   let doc, textures = [], warnings = [], info;
@@ -25,13 +25,14 @@ export async function openModel(name, buffer) {
   }
   const map = autoMap(doc.json), springs = autoSprings(doc, map), meta = defaultMeta(); meta.name = name.replace(/\.[^.]+$/, '');
   const fbx = /\.fbx$/i.test(name);
-  const materials = (doc.json.materials ?? []).map((m, i) => ({ file: textures[i]?.file ?? '', bytes: textures[i]?.bytes ?? null, shading: fbx || m.extensions?.VRMC_materials_mtoon ? 'mtoon' : m.extensions?.KHR_materials_unlit ? 'unlit' : 'mtoon', alphaMode: m.alphaMode ?? 'OPAQUE', doubleSided: m.doubleSided ?? false, shade: 0.8, look: readLook(m) }));
+  const image = t => ({ file: t?.file ?? '', bytes: imageMime(t?.bytes) ? t.bytes : null }); // 埋め込みでも、TGA などは使えない
+  const materials = (doc.json.materials ?? []).map((m, i) => ({ ...image(textures[i]), maps: { normal: { ...image(textures[i]?.normal), scale: textures[i]?.normal?.scale ?? 1 }, glow: image(textures[i]?.glow) }, shading: fbx || m.extensions?.VRMC_materials_mtoon ? 'mtoon' : m.extensions?.KHR_materials_unlit ? 'unlit' : 'mtoon', alphaMode: m.alphaMode ?? 'OPAQUE', doubleSided: m.doubleSided ?? false, shade: 0.8, look: readLook(m) }));
   const state = { name, doc, map, meta, materials, lookAt: defaultLookAt(map), expressions: autoExpressions(doc), springs, colliders: autoColliders(doc, map, springs), firstPerson: new Map(), warnings, info };
   if (isVrm1(doc.json)) importVrm(state);
   return state;
 }
 export function attachTexture(state, name, bytes) {
   const base = s => s.toLowerCase().normalize('NFC'); let n = 0;
-  for (const m of state.materials) if (m.file && base(m.file) === base(name)) { m.bytes = bytes; n++; }
+  for (const m of state.materials.flatMap(slots)) if (m.file && base(m.file) === base(name)) { m.bytes = bytes; n++; }
   return n;
 }

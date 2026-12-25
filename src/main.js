@@ -5,7 +5,7 @@ import { PRESETS, listMorphs, newExpression, autoExpressions } from './expressio
 import { autoSprings, activeChains, setParam } from './springs.js';
 import { autoColliders } from './colliders.js';
 import { saveSettings, parseSettings, applySettings, settingsName, isSettings, pickSettings } from './settings.js';
-import { toHex, fromHex, shareLook, sharesLook } from './mtoon.js';
+import { toHex, fromHex, shareLook, sharesLook, slots } from './mtoon.js';
 import { toTPose, inspectPose } from './pose.js';
 import { Viewer } from './viewer.js';
 
@@ -51,8 +51,8 @@ async function open(f) {
   } finally { document.body.classList.remove('busy'); }
 }
 async function linkTextures() { let n = 0; // 設定ファイルで指定された画像がなければ、モデルに埋め込まれた画像に戻す
-  for (const m of state.materials) { const f = m.file && !m.bytes && files.get(m.file.toLowerCase().normalize('NFC')); if (f) { const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) continue; n += attachTexture(state, m.file, b); await detectAlpha(state.materials.filter(x => x.bytes === b && !x.alphaFixed), b); } }
-  for (const m of state.materials) { if (!m.bytes && m.embedded) Object.assign(m, m.embedded); delete m.embedded; } return n; }
+  for (const m of state.materials.flatMap(slots)) { const f = m.file && !m.bytes && files.get(m.file.toLowerCase().normalize('NFC')); if (f) { const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) continue; n += attachTexture(state, m.file, b); const mats = state.materials.filter(x => x.bytes === b && !x.alphaFixed); if (mats.length) await detectAlpha(mats, b); } }
+  for (const m of state.materials.flatMap(slots)) { if (!m.bytes && m.embedded) Object.assign(m, m.embedded); delete m.embedded; } return n; }
 async function detectAlpha(mats, bytes) {
   const im = await createImageBitmap(new Blob([bytes], { type: imageMime(bytes) }), { premultiplyAlpha: 'none' }), s = Math.min(1, 1024 / Math.max(im.width, im.height)), c = new OffscreenCanvas(Math.max(1, im.width * s | 0), Math.max(1, im.height * s | 0)), x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(im, 0, 0, c.width, c.height); im.close();
   const d = x.getImageData(0, 0, c.width, c.height).data; let clear = 0, mid = 0; for (let i = 3; i < d.length; i += 4) { if (d[i] < 8) clear++; else if (d[i] < 247) mid++; }
@@ -141,14 +141,18 @@ const panels = {
     const outline = (l, m) => [field('輪郭線', select([['none', 'なし'], ['worldCoordinates', 'あり（長さで指定）'], ['screenCoordinates', 'あり（画面の割合で指定）']], l.outlineMode, v => { l.outlineMode = v; if (v !== 'none') l.outlineWidth ||= 0.002; show(); renderPanel(); })),
       l.outlineMode !== 'none' && [l.outlineMode === 'worldCoordinates' ? slider(l, 'outlineWidth', '太さ(mm)', 10, 0.1, '輪郭線の太さ（ミリメートル）です', 1000) : slider(l, 'outlineWidth', '太さ(%)', 1, 0.01, '画面の高さに対する太さです', 100), color(l, 'outlineColor', '輪郭線の色'), slider(l, 'outlineMix', '色なじみ', 1, 0.05, '大きいほど、輪郭線の色に素材の色と影を掛け合わせます')], share(m, 'outline', '輪郭線')];
     const rim = (l, m) => h('details', {}, h('summary', {}, 'リムライト'), color(l, 'rimColor', '縁の光の色'), slider(l, 'rimPower', '細さ', 20, 0.1, '大きいほど縁だけが光ります'), slider(l, 'rimLift', '広がり', 1, 0.01, '大きいほど内側まで光ります'), h('p', { className: 'sub' }, '色を黒にすると消えます。'), share(m, 'rim', 'リムライト'));
-    const glow = (l, m) => h('details', {}, h('summary', {}, '発光'), color(l, 'glowColor', '発光の色'), slider(l, 'glowStrength', '強さ', 5, 0.05, '1 が標準です'), h('p', { className: 'sub' }, '色を黒にすると消えます。発光用の画像がない素材は、全体が同じ色で光ります。'), share(m, 'glow', '発光'));
-    return [h('h2', {}, '素材'), state.materials.map((m, i) => { const has = m.bytes || state.doc.json.materials[i].pbrMetallicRoughness?.baseColorTexture;
+    // slot は画像の枠、has は画像があるか、use は読めることを確かめて使う処理
+    const picker = (label, slot, has, use) => h('div', { className: 'field' }, h('span', {}, label), h('span', { className: !has && (slot.file || slot.maps) ? 'missing' : '' }, slot.file ? `${slot.file}${slot.bytes ? '' : '（未読み込み）'}` : has ? 'モデルに内蔵' : 'なし'), h('label', { className: 'button' }, '画像を選ぶ', h('input', { type: 'file', accept: '.png,.jpg,.jpeg', 'aria-label': `${label}の画像を選ぶ`, onchange: async ev => {
+      const f = ev.target.files[0]; if (!f) return; const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) return notice('PNGかJPEGを選んでください。'); try { await use(b); slot.bytes = b; slot.file = f.name; notice(''); await refresh(); renderPanel(); } catch { notice('この画像は読み込めませんでした。'); } } })));
+    const decode = async b => (await createImageBitmap(new Blob([b], { type: imageMime(b) }))).close();
+    const glow = (l, m, src) => h('details', {}, h('summary', {}, '発光'), picker('発光の画像', m.maps.glow, m.maps.glow.bytes || src.emissiveTexture, async b => { await decode(b); if (!l.glowColor.some(v => v > 0)) l.glowColor = [1, 1, 1]; }), color(l, 'glowColor', '発光の色'), slider(l, 'glowStrength', '強さ', 5, 0.05, '1 が標準です'), h('p', { className: 'sub' }, '色を黒にすると消えます。発光用の画像がない素材は、全体が同じ色で光ります。'), share(m, 'glow', '発光'));
+    return [h('h2', {}, '素材'), state.materials.map((m, i) => { const src = state.doc.json.materials[i], has = m.bytes || src.pbrMetallicRoughness?.baseColorTexture;
       return h('section', { className: 'card' }, h('h3', {}, state.doc.json.materials[i].name ?? `material_${i}`),
-        h('div', { className: 'field' }, h('span', {}, 'テクスチャ'), h('span', { className: has ? '' : 'missing' }, m.file ? `${m.file}${m.bytes ? '' : '（未読み込み）'}` : has ? 'モデルに内蔵' : 'なし'), h('label', { className: 'button' }, '画像を選ぶ', h('input', { type: 'file', accept: '.png,.jpg,.jpeg', onchange: async ev => { const f = ev.target.files[0]; if (!f) return; const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) return notice('PNGかJPEGを選んでください。'); try { await detectAlpha([m], b); m.bytes = b; m.file = f.name; notice(''); await refresh(); renderPanel(); } catch { notice('この画像は読み込めませんでした。'); } } }))),
+        picker('テクスチャ', m, has, b => detectAlpha([m], b)), m.shading !== 'unlit' && picker('法線マップ', m.maps.normal, m.maps.normal.bytes || src.normalTexture, decode),
         field('見た目', select([['mtoon', 'トゥーン（MToon）'], ['unlit', '陰影なし（Unlit）'], ['pbr', '写実的（PBR）']], m.shading, v => { m.shading = v; refresh(); renderPanel(); })),
         m.shading === 'mtoon' && field('影の明るさ', h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: m.shade, onchange: ev => { m.shade = +ev.target.value; refresh(); } })),
         field('透明', select([['OPAQUE', '不透明'], ['MASK', '切り抜き'], ['BLEND', '半透明']], m.alphaMode, v => { m.alphaMode = v; refresh(); })), toggle('裏面も表示する', m.doubleSided, v => { m.doubleSided = v; refresh(); }),
-        m.shading === 'mtoon' && [outline(m.look, m), rim(m.look, m)].flat(2), m.shading !== 'unlit' && glow(m.look, m)); }), !state.materials.length && h('p', {}, 'マテリアルがありません。')];
+        m.shading === 'mtoon' && [outline(m.look, m), rim(m.look, m)].flat(2), m.shading !== 'unlit' && glow(m.look, m, src)); }), !state.materials.length && h('p', {}, 'マテリアルがありません。')];
   },
   meta() {
     const m = state.meta, set = k => e => { m[k] = e.target.value; status(); }, input = (k, t, hint, req) => field(t + (req ? '（必須）' : ''), h('input', { value: m[k], oninput: set(k) }), hint), pick = (k, t, o) => field(t, select(o, m[k], v => { m[k] = v; }));

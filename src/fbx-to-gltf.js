@@ -83,17 +83,21 @@ export function fbxToGltf({ roots, version }) {
   const material = id => {
     if (matOf.has(id)) return matOf.get(id);
     const o = id && objects.get(id), p = o ? properties(o) : {};
-    const tex = id && (kids.get(id) ?? []).find(k => /Diffuse|BaseColor/i.test(k.rel ?? '') && objects.get(k.id)?.name === 'Texture');
+    const linked = re => id && (kids.get(id) ?? []).find(k => re.test(k.rel ?? '') && objects.get(k.id)?.name === 'Texture');
+    const image = link => { // 結び付いた画像のファイル名と、FBX に埋め込まれた中身
+      if (!link) return { file: '', bytes: null }; const video = childrenOf(link.id, 'Video')[0], v = video && objects.get(video.id), content = v && value(v, 'Content'), t = objects.get(link.id);
+      return { file: baseName(value(t, 'RelativeFilename') || value(t, 'FileName') || (v && value(v, 'RelativeFilename'))), bytes: content instanceof Uint8Array && content.length > 8 ? content.slice() : null };
+    };
+    const tex = linked(/Diffuse|BaseColor/i), glow = image(linked(/Emissive|emit_color|emission_map/i)), bump = image(linked(/^Bump$|bump_map/i)); let normal = image(linked(/Normal/i));
+    if (!normal.file && !normal.bytes && bump.file) { // Bump には白黒の高さ画像も使われる。法線マップと分かる名前のときだけ使う
+      if (/normal|nrm|nml|法線|[_-]n\.[^.]+$/i.test(bump.file)) normal = bump; else warnings.push(`バンプ画像「${bump.file}」は、法線マップか分からないため使いませんでした。「素材」タブで指定できます`);
+    }
     const c = p.DiffuseColor ?? [1, 1, 1], lin = v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
     const alpha = tex ? 1 : typeof p.Opacity === 'number' ? p.Opacity : 1;
-    const i = json.materials.push({ name: (o && cleanName(o.props[1])) || 'material', pbrMetallicRoughness: { baseColorFactor: tex ? [1, 1, 1, 1] : [...c.map(lin), alpha], metallicFactor: 0, roughnessFactor: 0.9 }, doubleSided: true, ...(alpha < 1 && { alphaMode: 'BLEND' }) }) - 1;
-    let file = '', embedded = null;
-    if (tex) {
-      const t = objects.get(tex.id), video = childrenOf(tex.id, 'Video')[0], v = video && objects.get(video.id), content = v && value(v, 'Content');
-      file = baseName(value(t, 'RelativeFilename') || value(t, 'FileName') || (v && value(v, 'RelativeFilename')));
-      if (content instanceof Uint8Array && content.length > 8) embedded = content.slice();
-    }
-    textures[i] = { file, bytes: embedded }; matOf.set(id, i); return i;
+    const power = typeof p.EmissiveFactor === 'number' ? Math.max(0, p.EmissiveFactor) : 1, light = (glow.file || glow.bytes ? [1, 1, 1] : p.EmissiveColor ?? [0, 0, 0]).map(v => Math.min(1, lin(Math.max(0, v)) * Math.min(1, power))), glows = light.some(v => v > 0);
+    const i = json.materials.push({ name: (o && cleanName(o.props[1])) || 'material', pbrMetallicRoughness: { baseColorFactor: tex ? [1, 1, 1, 1] : [...c.map(lin), alpha], metallicFactor: 0, roughnessFactor: 0.9 }, doubleSided: true, ...(alpha < 1 && { alphaMode: 'BLEND' }), ...(glows && { emissiveFactor: light }), ...(glows && power > 1 && { extensions: { KHR_materials_emissive_strength: { emissiveStrength: power } } }) }) - 1;
+    if (glows && power > 1) json.extensionsUsed = ['KHR_materials_emissive_strength'];
+    textures[i] = { ...image(tex), normal: { ...normal, scale: p.BumpFactor > 0 ? p.BumpFactor : 1 }, glow }; matOf.set(id, i); return i;
   };
 
   for (const [gid, geo] of objects) {

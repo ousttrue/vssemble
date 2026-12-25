@@ -3,7 +3,7 @@ import { BinWriter, writeGlb } from './glb.js';
 import { checkHumanoid } from './humanoid.js';
 import { inspectPose, worldMatrices } from './pose.js';
 import { buildSprings, checkSprings } from './springs.js';
-import { readLook, writeLook } from './mtoon.js';
+import { readLook, slots, writeLook } from './mtoon.js';
 import * as M from './math.js';
 
 export const LICENSE_URL = 'https://vrm.dev/licenses/1.0/';
@@ -27,7 +27,7 @@ export function check(state) {
   if (p.sideways) errors.push('モデルが横を向いているか、左右のボーンが正しくありません');
   const bad = Object.values(p.angles).filter(a => a > 15); if (bad.length) warnings.push(`腕や脚がTポーズから最大 ${Math.round(Math.max(...bad))}° ずれています。「姿勢を補正」で直せます`);
   if (p.headY !== null && p.footY !== null) { const h = p.headY - p.footY; if (h < 0.2 || h > 4) warnings.push(`足から頭までが ${h.toFixed(2)} m です。単位が正しいか確認してください`); }
-  state.materials.forEach((m, i) => { if (m.file && !m.bytes) warnings.push(`テクスチャ「${m.file}」が未読み込みです（${doc.json.materials[i].name}）`); });
+  state.materials.forEach((mat, i) => { for (const m of mat.shading === 'unlit' ? [mat] : slots(mat)) if (m.file && !m.bytes) warnings.push(`テクスチャ「${m.file}」が未読み込みです（${doc.json.materials[i].name}）`); });
   if (doc.json.nodes.some(n => n.scale?.some(v => Math.abs(v - 1) > 1e-3))) warnings.push('スケールの付いたノードがあります。アプリによって揺れや視線がずれることがあります');
   if (!Object.values(state.expressions).some(e => e.binds.length || e.extra)) warnings.push('表情が1つも割り当てられていません');
   return { errors, warnings, pose: p };
@@ -43,19 +43,19 @@ export function compose({ doc, map, expressions, springs, colliders, meta, lookA
   delete json.animations; json.asset.generator = 'vssemble';
   const ext = new Set(json.extensionsUsed ?? []); for (const e of ['VRM', 'VRMC_vrm', 'VRMC_springBone', 'VRMC_materials_mtoon', EXTENDED]) { ext.delete(e); delete json.extensions?.[e]; } // ノードの VRMC_node_constraint などは、そのまま残す
   // テクスチャとマテリアル
-  const seen = new Map();
+  const seen = new Map(), embed = ({ bytes, file }, i) => { // 同じ画像は 1 つだけ入れる
+    if (!seen.has(bytes)) {
+      const mimeType = imageMime(bytes); if (!mimeType) throw new Error(`${file || 'テクスチャ'}: PNGかJPEGを指定してください`);
+      json.images ??= []; json.samplers ??= []; json.textures ??= [];
+      const source = json.images.push({ name: (file || `texture_${i}`).replace(/\.[^.]+$/, ''), mimeType, bufferView: w.view(bytes) }) - 1;
+      const sampler = json.samplers.push({ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }) - 1;
+      seen.set(bytes, json.textures.push({ source, sampler }) - 1);
+    }
+    return seen.get(bytes);
+  };
   json.materials?.forEach((m, i) => {
     const s = materials[i]; if (!s) return; m.pbrMetallicRoughness ??= {}; const oldTex = m.pbrMetallicRoughness.baseColorTexture?.index, cutoff = m.alphaMode === 'MASK' ? m.alphaCutoff ?? 0.5 : 0.5;
-    if (s.bytes) {
-      if (!seen.has(s.bytes)) {
-        const mimeType = imageMime(s.bytes); if (!mimeType) throw new Error(`${s.file || 'テクスチャ'}: PNGかJPEGを指定してください`);
-        json.images ??= []; json.samplers ??= []; json.textures ??= [];
-        const source = json.images.push({ name: (s.file || `texture_${i}`).replace(/\.[^.]+$/, ''), mimeType, bufferView: w.view(s.bytes) }) - 1;
-        const sampler = json.samplers.push({ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }) - 1;
-        seen.set(s.bytes, json.textures.push({ source, sampler }) - 1);
-      }
-      m.pbrMetallicRoughness.baseColorTexture = { ...m.pbrMetallicRoughness.baseColorTexture, index: seen.get(s.bytes) };
-    }
+    if (s.bytes) m.pbrMetallicRoughness.baseColorTexture = { ...m.pbrMetallicRoughness.baseColorTexture, index: embed(s, i) };
     m.doubleSided = s.doubleSided; delete m.alphaMode; delete m.alphaCutoff;
     if (s.alphaMode !== 'OPAQUE') m.alphaMode = s.alphaMode; if (s.alphaMode === 'MASK') m.alphaCutoff = cutoff;
     m.extensions ??= {}; delete m.extensions.VRMC_materials_mtoon; delete m.extensions.KHR_materials_unlit;
@@ -71,6 +71,10 @@ export function compose({ doc, map, expressions, springs, colliders, meta, lookA
       ext.add('VRMC_materials_mtoon');
     }
     if (s.look && s.shading !== 'unlit') writeLook(m, s.look, readLook(doc.json.materials[i]), ext);
+    if (s.maps && s.shading !== 'unlit') {
+      const { normal, glow } = s.maps; if (normal.bytes) m.normalTexture = { scale: normal.scale, ...m.normalTexture, index: embed(normal, i) }; if (glow.bytes) m.emissiveTexture = { ...m.emissiveTexture, index: embed(glow, i) };
+    }
+    if (s.maps?.glow.file && !s.maps.glow.bytes && !m.emissiveTexture) delete m.emissiveFactor; // 発光の画像が見つからないまま光らせると、全体が光ってしまう
     if (!Object.keys(m.extensions).length) delete m.extensions;
   });
   // 表情

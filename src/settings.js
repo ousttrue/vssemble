@@ -3,7 +3,7 @@ import { BONES, autoMap } from './humanoid.js';
 import { PRESETS, listMorphs, newExpression } from './expressions.js';
 import { autoSprings } from './springs.js';
 import { autoColliders } from './colliders.js';
-import { LOOK } from './mtoon.js';
+import { LOOK, slots } from './mtoon.js';
 import { toTPose } from './pose.js';
 import { ENUMS, isVrm1 } from './vrm-import.js';
 import { defaultLookAt, defaultMeta } from './vrm.js';
@@ -38,7 +38,7 @@ export function saveSettings(state) {
     expressions: Object.fromEntries(Object.entries(state.expressions).map(([k, e]) => [k, { ...(e.custom && { custom: true }), morphs: e.binds.map(b => ({ morph: morph.key(b), weight: b.weight })), isBinary: e.isBinary, ...Object.fromEntries(OVERRIDES.map(o => [o, e[o]])) }])),
     springs: Object.fromEntries(state.springs.map(g => [g.kind, { on: g.on, ...Object.fromEntries(Object.keys(SPRING).map(k => [k, g[k]])), collide: g.collide, off: g.chains.filter(c => !c.on).map(c => node.key(c.nodes[0])) }])),
     colliders: Object.fromEntries(state.colliders.map(({ part, on, size }) => [part, { on, size }])),
-    materials: Object.fromEntries(state.materials.map((m, i) => [mat.key(i), { shading: m.shading, shade: m.shade, alphaMode: m.alphaMode, doubleSided: m.doubleSided, look: m.look, ...(m.file && { texture: m.file }) }])),
+    materials: Object.fromEntries(state.materials.map((m, i) => [mat.key(i), { shading: m.shading, shade: m.shade, alphaMode: m.alphaMode, doubleSided: m.doubleSided, look: m.look, ...(m.file && { texture: m.file }), ...(m.maps.normal.file && { normalTexture: m.maps.normal.file }), ...(m.maps.glow.file && { glowTexture: m.maps.glow.file }) }])),
   };
 }
 
@@ -89,7 +89,7 @@ export function applySettings(state, s) {
     const m = state.materials[mat.index(k)], src = obj(v), at = `materials.${k}`; if (!m) { missing.push(`素材「${k}」`); continue; }
     take(m, src, 'shading', oneOf('mtoon', 'unlit', 'pbr'), at); take(m, src, 'shade', within(0, 1), at); take(m, src, 'doubleSided', bool, at); for (const k of Object.keys(LOOK)) take(m.look, obj(src.look), k, LOOK[k], `${at}.look`); take(m, src, 'alphaMode', oneOf('OPAQUE', 'MASK', 'BLEND'), at);
     if (['OPAQUE', 'MASK', 'BLEND'].includes(src.alphaMode)) m.alphaFixed = true; // 画像を結び付けるときの自動判定より優先する
-    if (text(src.texture) && src.texture && key(src.texture) !== key(m.file)) { if (m.bytes) m.embedded = { bytes: m.bytes, file: m.file }; m.file = src.texture; m.bytes = null; }
+    slots(m).forEach((slot, n) => { const name = src[['texture', 'normalTexture', 'glowTexture'][n]]; if (text(name) && name && key(name) !== key(slot.file)) { if (slot.bytes) slot.embedded = { bytes: slot.bytes, file: slot.file }; slot.file = name; slot.bytes = null; } });
   }
   const few = a => a.slice(0, 5).join('、') + (a.length > 5 ? ` ほか ${a.length - 5} 件` : '');
   if (missing.length) state.warnings.push(`設定ファイルにある次のものが、モデルに見つかりません: ${few(missing)}`);

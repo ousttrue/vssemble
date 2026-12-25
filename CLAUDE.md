@@ -47,6 +47,7 @@ Python のサーバーは使わない。
 - VRM 1.0 を開くと、`vrm-import.js` が既存の設定を `state` に入れる。画面で編集できない値は `raw` / `extra` / `joints` に持ち、`compose` は変更のない所を元の値のまま書き戻す。
 - VRM 0.x は、`vrm0.js` が読み込み直後に glTF ごと 1.0 の形へ書き換え、あとは 1.0 と同じ `vrm-import.js` を通す。0.x 専用の分岐をほかに増やさない。0.x の設定は Unity の左手系なので、ベクトルは x を反転する。換算の規則は UniVRM の Migration に合わせる。
 - 輪郭線、リムライト、発光は `mtoon.js` の `look` に持ち、`compose` は `state.doc` の値から変えた項目だけを書く。色は線形で持ち、画面の色選択とは `toHex` / `fromHex` で換算する。
+- 素材の画像は、基本色を素材自身（`file` / `bytes`）に、法線マップと発光を `maps` に持つ。名前で結び付ける処理は `slots(m)` ですべての枠を回す。
 - 設定ファイル（`settings.js`）はノードなどを番号でなく名前で記録する。編集できる項目を `state` に足したら、`saveSettings` と `applySettings` にも足す。形式を互換性なく変えるときは `VERSION` を上げる。
 - `compose` は `state.doc` を変更しない。例外的に `pose.js` の姿勢補正だけが `state.doc.json` を直接書き換える。
 - `main.js` で `state` を変えたら、出力の見た目に関わる変更は `refresh()`（`compose` からやり直す）、検査結果だけなら `status()`、パネルの表示項目が変わるなら `renderPanel()` を呼ぶ。
@@ -81,4 +82,4 @@ Python のサーバーは使わない。
 
 ## 未対応
 
-SpringBone の center、Node Constraint、法線マップ、FBX の発光の取り込み、モーフの法線差分、ASCII FBX、圧縮 GLB。
+SpringBone の center、Node Constraint、モーフの法線差分、ASCII FBX、圧縮 GLB。
