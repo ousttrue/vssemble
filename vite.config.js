@@ -13,5 +13,5 @@ export default {
     forwardConsole: false, // モデル由来の文字列を、端末の AI エージェントに渡さない
   },
   preview: { host: 'localhost' },
-  build: { outDir: 'docs', target: 'es2022', modulePreload: { polyfill: false }, cssMinify: false }, // cssMinify: 出所証明のない lightningcss のバイナリを読み込まない
+  build: { outDir: 'dist', target: 'es2022', modulePreload: { polyfill: false }, cssMinify: false }, // cssMinify: 出所証明のない lightningcss のバイナリを読み込まない
 };

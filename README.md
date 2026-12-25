@@ -11,15 +11,17 @@ Node.js 22.12 以降を使います。
 ```sh
 npm ci --ignore-scripts  # 初回だけ
 npm run dev      # 開発サーバー
-npm run build    # docs/ に出力
+npm run build    # dist/ に出力
 npm run preview  # ビルド結果の確認
 npm test         # テスト（Vite は不要）
 ```
 
 ## GitHub Pages に公開する
 
-1. `npm run build` を実行し、`docs/` を含めて push します。
-2. Settings → Pages → Source で「Deploy from a branch」を選び、ブランチと `/docs` を指定します。
+1. 最初に一度だけ、Settings → Pages → Source で「GitHub Actions」を選びます。
+2. `main` に push すると、テストとビルドのあと自動で公開されます。Actions タブから手動でも実行できます。
+
+ビルド結果の `dist/` はコミットしません。
 
 モデルファイルは誤って公開しないよう `.gitignore` で除外しています。テクスチャの PNG / JPEG は対象外なので注意してください。
 

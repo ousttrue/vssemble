@@ -13,13 +13,15 @@ FBX / GLB の人型モデルを VRM 1.0 に変換するブラウザアプリ。G
 Node.js 22.12 以降を使う。
 
 - `npm run dev` — Vite の開発サーバー
-- `npm run build` — `docs/` に出力（GitHub Pages の公開元。コミットする）
+- `npm run build` — `dist/` に出力（コミットしない）
 - `npm run preview` — ビルド結果の確認
 - `npm test` — Node.js 標準のテスト。Vite は不要
 - `node --test tests/core.test.mjs` — ファイル単位で実行
 - `node --test --test-name-pattern="Tポーズ"` — テスト名で絞り込む
 
 Python のサーバーは使わない。
+
+`main` に push すると、`.github/workflows/pages.yml` がテストとビルドを行い、GitHub Pages に公開する。
 
 ## 依存パッケージ
 
@@ -28,6 +30,7 @@ Python のサーバーは使わない。
 - パッケージ（GitHub Actions を含む）を追加・更新する前に、組織のホワイトリストを確認する。未掲載なら信頼性と実績を調べ、間接依存も含めて内部コードを監査する。意図の分からないコードやプロンプトインジェクションの痕跡があれば採用しない。
 - バージョンは範囲指定せず固定し、`package-lock.json` をコミットする。インストールは `npm ci --ignore-scripts` を使う。
 - Vite は 8.3.8 を監査して採用した（2026-12-25）。`rolldown` と `lightningcss` のバイナリは中身を監査できていない。`vite.config.js` の `cssMinify: false` と `forwardConsole: false` は採用条件なので外さない。
+- GitHub Actions は監査済みのコミット SHA に固定する。`upload-pages-artifact` は内部で `upload-artifact` を使うので、更新時はそちらも監査する。ランナー同梱の Node.js を使い、`setup-node` は使わない。
 - Vite は CVE-2026-140097 の修正版（6.4.6 / 7.3.8 / 8.1.7 / 8.2.6 / 8.3.7 以降）を使う。開発サーバーを `--host` で LAN に公開しない。
 
 ## 処理の流れ
