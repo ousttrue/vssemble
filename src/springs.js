@@ -14,6 +14,9 @@ export const KINDS = [
   ['cloth', '布・飾り', /ribbon|cloth|coat|cape|cloak|sleeve|scarf|string|strap|necktie|(^|[^a-z])tie|リボン|袖|マント|紐|ひも|ネクタイ|マフラー/i, { stiffness: 1, gravityPower: 0.1, dragForce: 0.4 }, ['torso', 'legs']],
   ['other', 'その他', /(?:)/, { stiffness: 1, gravityPower: 0, dragForce: 0.4 }, ['torso', 'legs']],
 ];
+export const kindOf = names => KINDS.find(k => names.some(n => k[2].test(n)));
+// 設定値を変える。読み込んだ VRM の joint ごとの値も、同じ値にそろえる
+export function setParam(g, k, v) { g[k] = v; for (const c of g.chains ?? []) c.joints?.slice(0, -1).forEach(j => { j[k] = v; }); }
 const HELPER = /twist|roll|(^|[^a-z])ik([^a-z]|$)|捩|metacarpal/i; // 補助ボーンは候補にしない
 const TAIL_LENGTH = 0.07; // 末端のボーンも揺らすために足す空ノードまでの距離（VRM 0.x の挙動に合わせた 7cm）
 
@@ -48,7 +51,7 @@ export function autoSprings(doc, map) {
       const tip = kids(i)[0]; if (tip !== undefined) { nodes.push(tip); end = true; } // ウェイトのない先端は、揺らさず終点として使う
       break;
     }
-    const names = [...path, ...nodes].map(name), kind = KINDS.find(k => names.some(n => k[2].test(n)))[0];
+    const names = [...path, ...nodes].map(name), kind = kindOf(names)[0];
     chains.push({ kind, nodes, end, on: true });
   }
   function start(i, path) {
@@ -81,8 +84,9 @@ export function checkSprings(json, map, springs) {
 export function buildSprings(json, springs, world, colliders, map) {
   const { groupsOf, ...hit } = buildColliders(springs, colliders, map);
   const parent = parentMap(json), out = [], at = i => M.position(world[i]), far = (a, b) => Math.hypot(...M.sub(at(a), at(b))) > 1e-5;
-  for (const { group: g, nodes, end } of activeChains(springs)) {
-    if (!nodes.every(i => world[i])) continue; // シーンに含まれないノード
+  for (const c of activeChains(springs)) {
+    const { group: g, nodes, end } = c, groups = groupsOf(g, c), hits = groups.length && { colliderGroups: groups }; if (!nodes.every(i => world[i])) continue; // シーンに含まれないノード
+    if (c.joints) { out.push({ ...(c.name !== undefined && { name: c.name }), joints: structuredClone(c.joints), ...hits, ...(c.center !== undefined && { center: c.center }) }); continue; } // 読み込んだ VRM の設定
     // 長さ 0 の区間は回転を計算できないので、重なったノードを飛ばす
     const list = []; for (const n of nodes) if (!list.length || far(n, list.at(-1))) list.push(n);
     const last = list.at(-1);
@@ -91,8 +95,8 @@ export function buildSprings(json, springs, world, colliders, map) {
       const i = json.nodes.push({ name: `${json.nodes[last].name ?? 'node'}_end`, translation: M.dir(M.invert(world[last]), d.map(v => v * TAIL_LENGTH)) }) - 1;
       (json.nodes[last].children ??= []).push(i); list.push(i);
     }
-    const { stiffness, gravityPower, dragForce, hitRadius } = g, groups = groupsOf(g);
-    out.push({ name: json.nodes[nodes[0]].name ?? g.label, joints: list.map((node, i) => i === list.length - 1 ? { node } : { node, hitRadius, stiffness, gravityPower, gravityDir: [0, -1, 0], dragForce }), ...(groups.length && { colliderGroups: groups }) });
+    const { stiffness, gravityPower, dragForce, hitRadius } = g;
+    out.push({ name: json.nodes[nodes[0]].name ?? g.label, joints: list.map((node, i) => i === list.length - 1 ? { node } : { node, hitRadius, stiffness, gravityPower, gravityDir: [0, -1, 0], dragForce }), ...hits });
   }
   return out.length ? { specVersion: '1.0', ...(hit.colliders.length && hit), springs: out } : null;
 }

@@ -6,6 +6,7 @@ import { autoMap } from './humanoid.js';
 import { autoExpressions } from './expressions.js';
 import { autoSprings } from './springs.js';
 import { autoColliders } from './colliders.js';
+import { importVrm, isVrm1 } from './vrm-import.js';
 import { defaultMeta, defaultLookAt } from './vrm.js';
 
 export async function openModel(name, buffer) {
@@ -17,13 +18,15 @@ export async function openModel(name, buffer) {
     const bad = (j.extensionsRequired ?? []).filter(e => /draco|meshopt|quantization|basisu/i.test(e)); if (bad.length) throw new Error(`圧縮されたGLBには未対応です（${bad.join(', ')}）`);
     if (j.buffers?.some(b => b.uri) || j.images?.some(i => i.uri && !i.uri.startsWith('data:'))) throw new Error('外部ファイルを参照するGLBには未対応です。1ファイルにまとめて書き出してください');
     if (!j.nodes?.length || !j.meshes?.length) throw new Error('GLBにメッシュが見つかりません');
-    if (j.extensions?.VRMC_vrm) warnings.push('既存のVRM設定は引き継がれません。このアプリの設定で上書きします');
+    if (j.extensions?.VRMC_vrm && !isVrm1(j)) warnings.push('対応していない版のVRM設定は引き継がれません。このアプリの設定で上書きします');
     if (j.animations?.length) warnings.push('アニメーションは書き出しに含まれません');
   }
   const map = autoMap(doc.json), springs = autoSprings(doc, map), meta = defaultMeta(); meta.name = name.replace(/\.[^.]+$/, '');
   const fbx = /\.fbx$/i.test(name);
   const materials = (doc.json.materials ?? []).map((m, i) => ({ file: textures[i]?.file ?? '', bytes: textures[i]?.bytes ?? null, shading: fbx || m.extensions?.VRMC_materials_mtoon ? 'mtoon' : m.extensions?.KHR_materials_unlit ? 'unlit' : 'mtoon', alphaMode: m.alphaMode ?? 'OPAQUE', doubleSided: m.doubleSided ?? false, shade: 0.8 }));
-  return { name, doc, map, meta, materials, lookAt: defaultLookAt(map), expressions: autoExpressions(doc), springs, colliders: autoColliders(doc, map, springs), warnings, info };
+  const state = { name, doc, map, meta, materials, lookAt: defaultLookAt(map), expressions: autoExpressions(doc), springs, colliders: autoColliders(doc, map, springs), firstPerson: new Map(), warnings, info };
+  if (isVrm1(doc.json)) importVrm(state);
+  return state;
 }
 export function attachTexture(state, name, bytes) {
   const base = s => s.toLowerCase().normalize('NFC'); let n = 0;

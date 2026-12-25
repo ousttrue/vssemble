@@ -10,6 +10,7 @@ export const defaultMeta = () => ({ name: '', version: '1.0', authors: '', copyr
   avatarPermission: 'onlyAuthor', commercialUsage: 'personalNonProfit', creditNotation: 'required', modification: 'prohibited', allowRedistribution: false,
   allowExcessivelyViolentUsage: false, allowExcessivelySexualUsage: false, allowPoliticalOrReligiousUsage: false, allowAntisocialOrHateUsage: false });
 export const defaultLookAt = map => ({ type: map.leftEye !== undefined && map.rightEye !== undefined ? 'bone' : 'expression', horizontal: 10, vertical: 10 });
+const EXTENDED = 'VRMC_springBone_extended_collider';
 const lines = s => String(s ?? '').split(/[\n,、]/).map(v => v.trim()).filter(Boolean);
 export const imageMime = b => b?.[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 ? 'image/png' : b?.[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : null;
 
@@ -27,7 +28,7 @@ export function check(state) {
   if (p.headY !== null && p.footY !== null) { const h = p.headY - p.footY; if (h < 0.2 || h > 4) warnings.push(`足から頭までが ${h.toFixed(2)} m です。単位が正しいか確認してください`); }
   state.materials.forEach((m, i) => { if (m.file && !m.bytes) warnings.push(`テクスチャ「${m.file}」が未読み込みです（${doc.json.materials[i].name}）`); });
   if (doc.json.nodes.some(n => n.scale?.some(v => Math.abs(v - 1) > 1e-3))) warnings.push('スケールの付いたノードがあります。アプリによって揺れや視線がずれることがあります');
-  if (!Object.entries(state.expressions).some(([, e]) => e.binds.length)) warnings.push('表情が1つも割り当てられていません');
+  if (!Object.values(state.expressions).some(e => e.binds.length || e.extra)) warnings.push('表情が1つも割り当てられていません');
   return { errors, warnings, pose: p };
 }
 
@@ -36,15 +37,14 @@ export function buildVrm(state) {
   return writeGlb(compose(state));
 }
 // プレビューと書き出しの両方がこの結果を使う
-export function compose({ doc, map, expressions, springs, colliders, meta, lookAt, materials }) {
+export function compose({ doc, map, expressions, springs, colliders, meta, lookAt, materials, firstPerson }) {
   const json = structuredClone(doc.json), w = new BinWriter(json, doc.bin);
   delete json.animations; json.asset.generator = 'vssemble';
-  const ext = new Set(json.extensionsUsed ?? []); for (const e of [...ext]) if (/^VRMC?_/.test(e) || e === 'VRM') ext.delete(e);
-  for (const k of Object.keys(json.extensions ?? {})) if (/^VRMC?(_|$)/.test(k)) delete json.extensions[k];
+  const ext = new Set(json.extensionsUsed ?? []); for (const e of ['VRM', 'VRMC_vrm', 'VRMC_springBone', 'VRMC_materials_mtoon', EXTENDED]) { ext.delete(e); delete json.extensions?.[e]; } // ノードの VRMC_node_constraint などは、そのまま残す
   // テクスチャとマテリアル
   const seen = new Map();
   json.materials?.forEach((m, i) => {
-    const s = materials[i]; if (!s) return; m.pbrMetallicRoughness ??= {};
+    const s = materials[i]; if (!s) return; m.pbrMetallicRoughness ??= {}; const oldTex = m.pbrMetallicRoughness.baseColorTexture?.index, cutoff = m.alphaMode === 'MASK' ? m.alphaCutoff ?? 0.5 : 0.5;
     if (s.bytes) {
       if (!seen.has(s.bytes)) {
         const mimeType = imageMime(s.bytes); if (!mimeType) throw new Error(`${s.file || 'テクスチャ'}: PNGかJPEGを指定してください`);
@@ -56,10 +56,15 @@ export function compose({ doc, map, expressions, springs, colliders, meta, lookA
       m.pbrMetallicRoughness.baseColorTexture = { index: seen.get(s.bytes) };
     }
     m.doubleSided = s.doubleSided; delete m.alphaMode; delete m.alphaCutoff;
-    if (s.alphaMode !== 'OPAQUE') m.alphaMode = s.alphaMode; if (s.alphaMode === 'MASK') m.alphaCutoff = 0.5;
+    if (s.alphaMode !== 'OPAQUE') m.alphaMode = s.alphaMode; if (s.alphaMode === 'MASK') m.alphaCutoff = cutoff;
     m.extensions ??= {}; delete m.extensions.VRMC_materials_mtoon; delete m.extensions.KHR_materials_unlit;
     if (s.shading !== 'pbr') { m.extensions.KHR_materials_unlit = {}; ext.add('KHR_materials_unlit'); }
-    if (s.shading === 'mtoon') {
+    if (s.shading === 'mtoon' && s.raw) { // 読み込んだ VRM の値を基に、変えた所だけ上書きする
+      const mt = m.extensions.VRMC_materials_mtoon = structuredClone(s.raw.mtoon), tex = m.pbrMetallicRoughness.baseColorTexture;
+      if (s.shade !== s.raw.shade) mt.shadeColorFactor = (m.pbrMetallicRoughness.baseColorFactor ?? [1, 1, 1]).slice(0, 3).map(v => v * s.shade);
+      if (s.bytes && mt.shadeMultiplyTexture && mt.shadeMultiplyTexture.index === oldTex) mt.shadeMultiplyTexture.index = tex.index;
+      ext.add('VRMC_materials_mtoon');
+    } else if (s.shading === 'mtoon') {
       const base = m.pbrMetallicRoughness.baseColorFactor ?? [1, 1, 1, 1], tex = m.pbrMetallicRoughness.baseColorTexture;
       m.extensions.VRMC_materials_mtoon = { specVersion: '1.0', transparentWithZWrite: false, renderQueueOffsetNumber: 0, shadeColorFactor: base.slice(0, 3).map(v => v * s.shade), ...(tex && { shadeMultiplyTexture: { index: tex.index } }), shadingShiftFactor: -0.05, shadingToonyFactor: 0.95, giEqualizationFactor: 0.9, outlineWidthMode: 'none' };
       ext.add('VRMC_materials_mtoon');
@@ -67,26 +72,28 @@ export function compose({ doc, map, expressions, springs, colliders, meta, lookA
     if (!Object.keys(m.extensions).length) delete m.extensions;
   });
   // 表情
-  const expr = e => ({ ...(e.binds.length && { morphTargetBinds: e.binds.map(b => ({ node: b.node, index: b.index, weight: b.weight })) }), isBinary: e.isBinary, overrideBlink: e.overrideBlink, overrideLookAt: e.overrideLookAt, overrideMouth: e.overrideMouth });
+  const expr = e => ({ ...(e.binds.length && { morphTargetBinds: e.binds.map(b => ({ node: b.node, index: b.index, weight: b.weight })) }), ...e.extra, isBinary: e.isBinary, overrideBlink: e.overrideBlink, overrideLookAt: e.overrideLookAt, overrideMouth: e.overrideMouth });
   const preset = {}, custom = {};
-  for (const [k, e] of Object.entries(expressions)) if (e.custom) custom[k] = expr(e); else if (e.binds.length) preset[k] = expr(e);
+  for (const [k, e] of Object.entries(expressions)) if (e.custom) custom[k] = expr(e); else if (e.binds.length || e.extra) preset[k] = expr(e);
   // 視線の基準点：両目の中点（なければ頭の少し前）を、頭ボーンからのモデル空間オフセットで表す
   const wm = worldMatrices(json), head = M.position(wm[map.head] ?? M.ident());
   const eyes = [map.leftEye, map.rightEye].filter(i => wm[i]).map(i => M.position(wm[i]));
-  const offsetFromHeadBone = eyes.length === 2 ? [0, 1, 2].map(k => (eyes[0][k] + eyes[1][k]) / 2 - head[k]) : [0, 0.06, 0];
+  const offsetFromHeadBone = lookAt.raw?.offset ?? (eyes.length === 2 ? [0, 1, 2].map(k => (eyes[0][k] + eyes[1][k]) / 2 - head[k]) : [0, 0.06, 0]);
   const bone = lookAt.type === 'bone', range = v => ({ inputMaxValue: 90, outputScale: bone ? v : 1 });
+  const look = (name, k) => lookAt.raw?.type === lookAt.type && lookAt.raw[k] === lookAt[k] && lookAt.raw.ranges[name] ? { [name]: structuredClone(lookAt.raw.ranges[name]) } : { [name]: range(lookAt[k]) };
+  const items = k => meta.raw?.[k]?.text === meta[k] ? meta.raw[k].value : lines(meta[k]); // 変えていなければ、読み込んだ配列をそのまま使う
   const text = {}; for (const k of ['version', 'copyrightInformation', 'contactInformation', 'thirdPartyLicenses', 'otherLicenseUrl']) if (meta[k]?.trim()) text[k] = meta[k].trim();
   const flags = {}; for (const k of ['avatarPermission', 'commercialUsage', 'creditNotation', 'modification', 'allowRedistribution', 'allowExcessivelyViolentUsage', 'allowExcessivelySexualUsage', 'allowPoliticalOrReligiousUsage', 'allowAntisocialOrHateUsage']) flags[k] = meta[k];
   json.extensions = { ...json.extensions, VRMC_vrm: {
     specVersion: '1.0',
-    meta: { name: meta.name.trim(), authors: lines(meta.authors), ...text, ...(lines(meta.references).length && { references: lines(meta.references) }), licenseUrl: LICENSE_URL, ...flags },
+    meta: { name: meta.name.trim(), authors: items('authors'), ...text, ...(items('references').length && { references: items('references') }), ...(meta.thumbnailImage !== undefined && { thumbnailImage: meta.thumbnailImage }), licenseUrl: LICENSE_URL, ...flags },
     humanoid: { humanBones: Object.fromEntries(Object.entries(map).map(([k, node]) => [k, { node }])) },
-    firstPerson: { meshAnnotations: json.nodes.flatMap((n, node) => n.mesh === undefined ? [] : [{ node, type: 'auto' }]) },
-    lookAt: { offsetFromHeadBone, type: lookAt.type, rangeMapHorizontalInner: range(lookAt.horizontal), rangeMapHorizontalOuter: range(lookAt.horizontal), rangeMapVerticalDown: range(lookAt.vertical), rangeMapVerticalUp: range(lookAt.vertical) },
+    firstPerson: { meshAnnotations: json.nodes.flatMap((n, node) => n.mesh === undefined ? [] : [{ node, type: firstPerson?.get(node) ?? 'auto' }]) },
+    lookAt: { offsetFromHeadBone, type: lookAt.type, ...look('rangeMapHorizontalInner', 'horizontal'), ...look('rangeMapHorizontalOuter', 'horizontal'), ...look('rangeMapVerticalDown', 'vertical'), ...look('rangeMapVerticalUp', 'vertical') },
     expressions: { ...(Object.keys(preset).length && { preset }), ...(Object.keys(custom).length && { custom }) },
   } };
   const springBone = buildSprings(json, springs, wm, colliders, map);
-  if (springBone) { json.extensions.VRMC_springBone = springBone; ext.add('VRMC_springBone'); }
+  if (springBone) { json.extensions.VRMC_springBone = springBone; ext.add('VRMC_springBone'); if (springBone.colliders?.some(c => c.extensions?.[EXTENDED])) ext.add(EXTENDED); }
   ext.add('VRMC_vrm'); json.extensionsUsed = [...ext];
   return w.finish();
 }

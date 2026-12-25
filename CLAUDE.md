@@ -44,6 +44,7 @@ Python のサーバーは使わない。
 
 - 中間形式は glTF の `{ json, bin }`。FBX も GLB も、読み込み後は同じ経路を通る。
 - `state` が編集データの正本。プレビューと書き出しは、どちらも `compose(state)` の結果を使う。ビューア側のデータを編集しない。
+- VRM 1.0 を開くと、`vrm-import.js` が既存の設定を `state` に入れる。画面で編集できない値は `raw` / `extra` / `joints` に持ち、`compose` は変更のない所を元の値のまま書き戻す。
 - `compose` は `state.doc` を変更しない。例外的に `pose.js` の姿勢補正だけが `state.doc.json` を直接書き換える。
 - `main.js` で `state` を変えたら、出力の見た目に関わる変更は `refresh()`（`compose` からやり直す）、検査結果だけなら `status()`、パネルの表示項目が変わるなら `renderPanel()` を呼ぶ。
 - 表情の確認（`setWeights`）、腕の上げ下げ（`setRotations`）、左右に回す揺れの確認（`startSwing`）はプレビュー専用で、書き出しには影響しない。

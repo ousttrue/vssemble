@@ -36,6 +36,7 @@ export function away(p, a, b) {
 
 // 部位ごとの設定。size は太さの倍率。old を渡すと、オン・オフと倍率を引き継ぐ
 export function autoColliders(doc, map, springs, old = []) {
+  if (old.some(p => p.imported)) return old; // 読み込んだ VRM の設定は、人型の割り当てによらない
   const { json } = doc, world = worldMatrices(json), has = b => world[map[b]] !== undefined, pos = b => M.position(world[map[b]]);
   if (!has('head')) return [];
   const feet = ['leftFoot', 'rightFoot'].filter(has).map(b => pos(b)[1]), height = feet.length ? Math.abs(pos('head')[1] - Math.min(...feet)) || 1 : 1.4;
@@ -62,11 +63,15 @@ export function autoColliders(doc, map, springs, old = []) {
 
 // 使われている部位だけを出力する。groupsOf は、揺れものの設定 → colliderGroups の番号
 export function buildColliders(springs, colliders, map) {
-  const used = new Set(activeChains(springs).flatMap(c => c.group.collide ? c.group.hits : [])), out = { colliders: [], colliderGroups: [] }, index = new Map();
-  for (const { part, label, on, size, shapes } of colliders) {
+  const used = new Set(activeChains(springs).flatMap(c => c.group.collide ? c.hits ?? c.group.hits : [])), out = { colliders: [], colliderGroups: [] }, index = new Map(), shared = new Map();
+  const push = c => out.colliders.push(c) - 1;
+  for (const { part, label, on, size, shapes, imported, name = imported ? undefined : label } of colliders) {
     if (!on || !used.has(part)) continue;
-    const ids = shapes.filter(s => map[s.bone] !== undefined).map(({ bone, offset, tail, radius }) => out.colliders.push({ node: map[bone], shape: tail ? { capsule: { offset, radius: radius * size, tail } } : { sphere: { offset, radius: radius * size } } }) - 1);
-    if (ids.length) index.set(part, out.colliderGroups.push({ name: label, colliders: ids }) - 1);
+    const ids = shapes.filter(s => (s.node ?? map[s.bone]) !== undefined).map(({ id, node, bone, offset, tail, radius, extensions }) => {
+      const key = `${id}:${size}`; if (id !== undefined && shared.has(key)) return shared.get(key); // 複数のグループで共有されているもの
+      const i = push({ node: node ?? map[bone], shape: tail ? { capsule: { offset, radius: radius * size, tail } } : { sphere: { offset, radius: radius * size } }, ...(extensions && { extensions: structuredClone(extensions) }) }); shared.set(key, i); return i;
+    });
+    if (ids.length) index.set(part, out.colliderGroups.push({ ...(name !== undefined && { name }), colliders: ids }) - 1);
   }
-  return { ...out, groupsOf: g => g.collide ? g.hits.filter(p => index.has(p)).map(p => index.get(p)) : [] };
+  return { ...out, groupsOf: (g, chain) => g.collide ? (chain.hits ?? g.hits).filter(p => index.has(p)).map(p => index.get(p)) : [] };
 }

@@ -38,6 +38,7 @@ npm test         # テスト（Vite は不要）
 | `src/springs.js` | 揺れもの（SpringBone）の自動検出と組み立て |
 | `src/colliders.js` | 体の当たり判定の自動生成 |
 | `src/spring-sim.js` | プレビューでの揺れの計算 |
+| `src/vrm-import.js` | 既存の VRM 1.0 の設定の引き継ぎ |
 | `src/vrm.js` | VRM 1.0 の組み立てと書き出し前の検査 |
 | `src/viewer.js` | WebGL2 プレビュー |
 | `src/project.js` / `src/main.js` | 編集状態 / 画面 |

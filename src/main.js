@@ -2,7 +2,7 @@ import { openModel, attachTexture } from './project.js';
 import { check, buildVrm, compose, imageMime } from './vrm.js';
 import { BONES, autoMap } from './humanoid.js';
 import { PRESETS, listMorphs, newExpression, autoExpressions } from './expressions.js';
-import { autoSprings, activeChains } from './springs.js';
+import { autoSprings, activeChains, setParam } from './springs.js';
 import { autoColliders } from './colliders.js';
 import { toTPose, inspectPose } from './pose.js';
 import { Viewer } from './viewer.js';
@@ -91,14 +91,14 @@ const panels = {
     const id = m => `${m.node}:${m.index}`, multi = new Set(morphs.map(m => m.node)).size > 1, label = m => multi ? `${m.name}（${m.mesh}）` : m.name;
     const names = Object.keys(state.expressions), cur = active && state.expressions[active] ? active : names[0]; if (cur !== active) preview(cur);
     const e = state.expressions[cur], info = PRESETS.find(p => p[0] === cur), show = () => { viewer.setWeights(e.binds); status(); };
-    const chips = g => h('div', { className: 'chips' }, h('span', {}, g), h('div', {}, names.filter(n => g === '追加' ? state.expressions[n].custom : PRESETS.find(p => p[0] === n)?.[2] === g).map(n => h('button', { className: (n === cur ? 'on' : '') + (state.expressions[n].binds.length ? '' : ' empty'), 'aria-pressed': String(n === cur), title: n, onclick: () => { preview(n); renderPanel(); } }, PRESETS.find(p => p[0] === n)?.[1] ?? n))));
+    const chips = g => h('div', { className: 'chips' }, h('span', {}, g), h('div', {}, names.filter(n => g === '追加' ? state.expressions[n].custom : PRESETS.find(p => p[0] === n)?.[2] === g).map(n => h('button', { className: (n === cur ? 'on' : '') + (state.expressions[n].binds.length || state.expressions[n].extra ? '' : ' empty'), 'aria-pressed': String(n === cur), title: n, onclick: () => { preview(n); renderPanel(); } }, PRESETS.find(p => p[0] === n)?.[1] ?? n))));
     const ov = (k, t) => field(t, select([['none', '抑制しない'], ['block', '止める'], ['blend', '弱める']], e[k], v => { e[k] = v; }));
     const nameInput = h('input', { placeholder: '新しい表情の名前', 'aria-label': '新しい表情の名前' });
     return [h('div', { className: 'head' }, h('h2', {}, '表情'), h('button', { className: 'quiet', onclick: () => { state.expressions = autoExpressions(state.doc); preview('happy'); status(); renderPanel(); } }, '自動でやり直す')),
       ['感情', '口', 'まばたき', '視線', 'その他'].map(chips), names.some(n => state.expressions[n].custom) && chips('追加'),
       h('form', { className: 'add', onsubmit: ev => { ev.preventDefault(); const n = nameInput.value.trim(); if (!n) return; if (state.expressions[n]) return notice('同じ名前の表情があります。'); notice(''); state.expressions[n] = { ...newExpression(), custom: true }; preview(n); renderPanel(); } }, nameInput, h('button', { className: 'quiet' }, '追加')),
       h('section', { className: 'card' }, h('div', { className: 'head' }, h('h3', {}, `${info ? `${info[2] === 'その他' ? '' : info[2] + '：'}${info[1]}` : cur}`), info ? h('code', {}, cur) : h('button', { className: 'quiet', onclick: () => { delete state.expressions[cur]; preview('happy'); renderPanel(); } }, 'この表情を削除')),
-        !e.binds.length && h('p', { className: 'sub' }, 'モーフが割り当てられていません。空のプリセットは書き出されません。'),
+        e.extra && h('p', { className: 'sub' }, '元のVRMの、色やテクスチャを変える設定を引き継ぎます（プレビューには表示されません）。'), !e.binds.length && !e.extra && h('p', { className: 'sub' }, 'モーフが割り当てられていません。空のプリセットは書き出されません。'),
         e.binds.map((b, i) => { const out = h('output', {}, b.weight.toFixed(2)); return h('div', { className: 'bind' }, select(morphs.map(m => [id(m), label(m)]), id(b), v => { [b.node, b.index] = v.split(':').map(Number); show(); }), h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: b.weight, 'aria-label': 'ウェイト', oninput: ev => { b.weight = +ev.target.value; out.textContent = b.weight.toFixed(2); show(); } }), out, h('button', { className: 'quiet', 'aria-label': 'モーフを外す', onclick: () => { e.binds.splice(i, 1); show(); renderPanel(); } }, '外す')); }),
         h('button', { onclick: () => { const m = morphs.find(m => !e.binds.some(b => id(b) === id(m))); if (m) e.binds.push({ node: m.node, index: m.index, weight: 1 }); show(); renderPanel(); } }, 'モーフを追加'),
         h('details', {}, h('summary', {}, '他の動きとの重なり'), ov('overrideBlink', 'まばたき'), ov('overrideLookAt', '視線'), ov('overrideMouth', '口の動き'), toggle('オンかオフだけで切り替える', e.isBinary, v => { e.isBinary = v; }))),
@@ -107,7 +107,7 @@ const panels = {
   },
   springs() {
     const name = i => state.doc.json.nodes[i].name ?? `node_${i}`, show = () => { viewer.setSprings(compose(state).json); showSprings(); status(); }, swinging = viewer.swing && !viewer.swing.end;
-    const slider = (g, k, t, max, hint, min = 0) => { const out = h('output', {}, g[k].toFixed(2)); return h('div', { className: 'slide' }, h('span', {}, t), h('input', { type: 'range', min, max, step: 0.01, value: g[k], 'aria-label': `${g.label}の${t}`, title: hint, oninput: e => { g[k] = +e.target.value; out.textContent = g[k].toFixed(2); }, onchange: show }), out); };
+    const slider = (g, k, t, max, hint, min = 0) => { const out = h('output', {}, g[k].toFixed(2)); return h('div', { className: 'slide' }, h('span', {}, t), h('input', { type: 'range', min, max, step: 0.01, value: g[k], 'aria-label': `${g.label}の${t}`, title: hint, oninput: e => { setParam(g, k, +e.target.value); out.textContent = g[k].toFixed(2); }, onchange: show }), out); };
     return [h('div', { className: 'head' }, h('h2', {}, '揺れもの'), h('button', { className: 'quiet', onclick: () => { state.springs = autoSprings(state.doc, state.map); state.colliders = autoColliders(state.doc, state.map, state.springs); show(); renderPanel(); } }, '自動でやり直す')),
       h('p', { className: 'sub' }, state.springs.length ? '揺らすボーンはプレビューにオレンジで表示します。値を変えながら動きを確認できます。' : '揺らせるボーンが見つかりませんでした。人型以外のボーンに、髪や服のウェイトが必要です。'),
       state.springs.length > 0 && h('button', { 'aria-pressed': String(!!swinging), onclick: () => { if (swinging) viewer.stopSwing(); else { viewer.setSprings(compose(state).json); viewer.startSwing(); } renderPanel(); } }, swinging ? '止める' : '左右に回して揺らす'),
