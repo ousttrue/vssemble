@@ -7,6 +7,7 @@ import { autoExpressions } from './expressions.js';
 import { autoSprings } from './springs.js';
 import { autoColliders } from './colliders.js';
 import { importVrm, isVrm1 } from './vrm-import.js';
+import { isVrm0, migrateVrm0 } from './vrm0.js';
 import { defaultMeta, defaultLookAt } from './vrm.js';
 
 export async function openModel(name, buffer) {
@@ -14,10 +15,10 @@ export async function openModel(name, buffer) {
   if (/\.fbx$/i.test(name)) ({ doc, textures, warnings, info } = fbxToGltf(await parseFbx(buffer)));
   else {
     doc = parseGlb(buffer); info = { format: 'GLB' }; const j = doc.json;
-    if (j.extensions?.VRM) throw new Error('VRM 0.x の読み込みには未対応です');
     const bad = (j.extensionsRequired ?? []).filter(e => /draco|meshopt|quantization|basisu/i.test(e)); if (bad.length) throw new Error(`圧縮されたGLBには未対応です（${bad.join(', ')}）`);
     if (j.buffers?.some(b => b.uri) || j.images?.some(i => i.uri && !i.uri.startsWith('data:'))) throw new Error('外部ファイルを参照するGLBには未対応です。1ファイルにまとめて書き出してください');
     if (!j.nodes?.length || !j.meshes?.length) throw new Error('GLBにメッシュが見つかりません');
+    if (isVrm0(j)) { migrateVrm0(doc, warnings); info.vrm0 = true; }
     if (j.extensions?.VRMC_vrm && !isVrm1(j)) warnings.push('対応していない版のVRM設定は引き継がれません。このアプリの設定で上書きします');
     if (j.animations?.length) warnings.push('アニメーションは書き出しに含まれません');
   }

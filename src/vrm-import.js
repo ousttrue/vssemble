@@ -72,6 +72,7 @@ export function importVrm(state) {
     const base = Math.max(...(json.materials[i].pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1]).slice(0, 3)), shade = Math.max(...vec(mt.shadeColorFactor, [1, 1, 1]));
     m.shade = base > 0 ? Math.min(1, shade / base) : 0.8; m.raw = { mtoon: structuredClone(mt), shade: m.shade };
   });
-  state.info = { ...state.info, format: 'VRM 1.0' };
+  state.info = { ...state.info, format: state.info.vrm0 ? 'VRM 0.x' : 'VRM 1.0' };
+  if (state.info.vrm0) return; // 0.x には改変の項目がない。知らせる内容は vrm0.js が決める
   if (src.meta?.modification === 'prohibited' || !ENUMS.modification.includes(src.meta?.modification)) warnings.push('元の利用条件では改変が禁止されています。権利者でない場合は、編集や書き出しをしないでください');
 }

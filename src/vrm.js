@@ -53,7 +53,7 @@ export function compose({ doc, map, expressions, springs, colliders, meta, lookA
         const sampler = json.samplers.push({ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }) - 1;
         seen.set(s.bytes, json.textures.push({ source, sampler }) - 1);
       }
-      m.pbrMetallicRoughness.baseColorTexture = { index: seen.get(s.bytes) };
+      m.pbrMetallicRoughness.baseColorTexture = { ...m.pbrMetallicRoughness.baseColorTexture, index: seen.get(s.bytes) };
     }
     m.doubleSided = s.doubleSided; delete m.alphaMode; delete m.alphaCutoff;
     if (s.alphaMode !== 'OPAQUE') m.alphaMode = s.alphaMode; if (s.alphaMode === 'MASK') m.alphaCutoff = cutoff;

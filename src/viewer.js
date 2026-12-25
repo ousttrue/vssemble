@@ -5,9 +5,9 @@ import { SpringSim, STEP, ease, turnAngle } from './spring-sim.js';
 const VS = `#version 300 es
 precision highp float; precision highp sampler2D;
 layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 uv; layout(location=3) in uvec4 j; layout(location=4) in vec4 w;
-uniform mat4 VP, model; uniform sampler2D bones; uniform bool skinned; out vec3 N; out vec2 T;
+uniform mat4 VP, model; uniform sampler2D bones; uniform bool skinned; uniform vec4 uvst; out vec3 N; out vec2 T;
 mat4 B(uint i){ int y=int(i); return mat4(texelFetch(bones,ivec2(0,y),0),texelFetch(bones,ivec2(1,y),0),texelFetch(bones,ivec2(2,y),0),texelFetch(bones,ivec2(3,y),0)); }
-void main(){ mat4 m = skinned ? B(j.x)*w.x+B(j.y)*w.y+B(j.z)*w.z+B(j.w)*w.w : model; N=mat3(m)*n; T=uv; gl_Position=VP*m*vec4(p,1.); }`;
+void main(){ mat4 m = skinned ? B(j.x)*w.x+B(j.y)*w.y+B(j.z)*w.z+B(j.w)*w.w : model; N=mat3(m)*n; T=uv*uvst.zw+uvst.xy; gl_Position=VP*m*vec4(p,1.); }`;
 const FS = `#version 300 es
 precision highp float; in vec3 N; in vec2 T; out vec4 o; uniform sampler2D tex; uniform vec4 base; uniform float shade, cutoff; uniform bool unlit, blend;
 void main(){ vec4 c=texture(tex,T); c*=vec4(pow(base.rgb,vec3(1./2.2)),base.a); if(c.a<cutoff) discard; vec3 n=normalize(gl_FrontFacing?N:-N);
@@ -133,7 +133,7 @@ export class Viewer {
     for (const p of [...this.prims].sort((a, b) => (a.mat.alphaMode === 'BLEND') - (b.mat.alphaMode === 'BLEND'))) {
       const m = p.mat, pbr = m.pbrMetallicRoughness ?? {}, mt = m.extensions?.VRMC_materials_mtoon, base = pbr.baseColorFactor ?? [1,1,1,1], t = pbr.baseColorTexture, blend = m.alphaMode === 'BLEND';
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, p.skin >= 0 ? this.skins[p.skin].tex : this.white); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t ? this.texs[this.json.textures[t.index].source] ?? this.white : this.white);
-      gl.uniform1i(this.u.skinned, p.skin >= 0); gl.uniformMatrix4fv(this.u.model, false, this.world[p.node] ?? M.ident()); gl.uniform4fv(this.u.base, base); gl.uniform1f(this.u.shade, mt ? (Math.max(...mt.shadeColorFactor ?? [1, 1, 1]) / Math.max(...base.slice(0, 3), 1e-6)) ** (1/2.2) : 0.75); gl.uniform1i(this.u.unlit, !mt && !!m.extensions?.KHR_materials_unlit); gl.uniform1i(this.u.blend, blend); gl.uniform1f(this.u.cutoff, m.alphaMode === 'MASK' ? m.alphaCutoff ?? 0.5 : -1);
+      gl.uniform1i(this.u.skinned, p.skin >= 0); gl.uniformMatrix4fv(this.u.model, false, this.world[p.node] ?? M.ident()); gl.uniform4fv(this.u.base, base); const st = t?.extensions?.KHR_texture_transform; gl.uniform4fv(this.u.uvst, [...st?.offset ?? [0, 0], ...st?.scale ?? [1, 1]]); gl.uniform1f(this.u.shade, mt ? (Math.max(...mt.shadeColorFactor ?? [1, 1, 1]) / Math.max(...base.slice(0, 3), 1e-6)) ** (1/2.2) : 0.75); gl.uniform1i(this.u.unlit, !mt && !!m.extensions?.KHR_materials_unlit); gl.uniform1i(this.u.blend, blend); gl.uniform1f(this.u.cutoff, m.alphaMode === 'MASK' ? m.alphaCutoff ?? 0.5 : -1);
       blend ? gl.enable(gl.BLEND) : gl.disable(gl.BLEND); gl.depthMask(!blend); m.doubleSided ? gl.disable(gl.CULL_FACE) : gl.enable(gl.CULL_FACE); gl.bindVertexArray(p.vao); gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, 0);
     }
     gl.depthMask(true); gl.disable(gl.BLEND);
