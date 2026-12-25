@@ -36,7 +36,7 @@ export class Viewer {
     gl.vertexAttribI4ui(3, 0, 0, 0, 0); // スキンのないメッシュ用。整数の属性は、既定値の型も合わせないと描画されない
     this.white = this.texture(new Uint8Array([255, 255, 255, 255])); this.lineBuf = gl.createBuffer(); this.lineVao = gl.createVertexArray();
     gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf); for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12); }
-    this.cam = { yaw: 0.35, pitch: 0.06, dist: 3, target: [0, 0.8, 0] }; this.prims = []; this.weights = []; this.rotations = new Map(); this.skeleton = false; this.highlight = -1; this.humanNodes = new Set(); this.springNodes = new Set(); this.shapes = false;
+    this.cam = { yaw: 0.35, pitch: 0.06, dist: 3, target: [0, 0.8, 0] }; this.prims = []; this.weights = []; this.rotations = new Map(); this.skeleton = false; this.highlight = -1; this.humanNodes = new Set(); this.springNodes = new Set(); this.shapes = false; this.guide = null;
     this.controls(); new ResizeObserver(() => this.draw()).observe(canvas);
   }
   texture(px) { const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, px); return t; }
@@ -135,10 +135,17 @@ export class Viewer {
     }
     return L;
   }
+  turn(yaw) { this.cam.yaw = yaw; this.cam.pitch = 0; this.draw(); } // 中心と拡大率は変えない
+  // カーソルが指す、モデル空間の点。奥行きは origin とカメラの中間
+  pointAt(e, origin) {
+    const { yaw, pitch, dist, target } = this.cam, b = this.canvas.getBoundingClientRect(), t = Math.tan(0.28), x = ((e.clientX - b.left) / b.width * 2 - 1) * t * b.width / b.height, y = (1 - (e.clientY - b.top) / b.height * 2) * t;
+    const f = [-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)], r = [Math.cos(yaw), 0, -Math.sin(yaw)], u = M.cross(r, f), eye = target.map((v, k) => v - f[k] * dist), d = Math.max(0.01, M.dot(M.sub(origin, eye), f) / 2);
+    return eye.map((v, k) => v + (f[k] + r[k] * x + u[k] * y) * d);
+  }
   // 今の視点を正方形で撮る。ボーンや当たり判定は写さない
   async capture(size, background) {
-    const { skeleton, highlight, shapes } = this, o = new OffscreenCanvas(size, size), x = o.getContext('2d'); Object.assign(this, { shot: size, skeleton: false, highlight: -1, shapes: false });
-    try { this.render(); x.fillStyle = background; x.fillRect(0, 0, size, size); x.drawImage(this.canvas, 0, 0); } finally { Object.assign(this, { shot: undefined, skeleton, highlight, shapes }); this.render(); }
+    const { skeleton, highlight, shapes, guide } = this, o = new OffscreenCanvas(size, size), x = o.getContext('2d'); Object.assign(this, { shot: size, skeleton: false, highlight: -1, shapes: false, guide: null });
+    try { this.render(); x.fillStyle = background; x.fillRect(0, 0, size, size); x.drawImage(this.canvas, 0, 0); } finally { Object.assign(this, { shot: undefined, skeleton, highlight, shapes, guide }); this.render(); }
     return new Uint8Array(await (await o.convertToBlob({ type: 'image/png' })).arrayBuffer());
   }
   draw() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.render(); }); }
@@ -161,12 +168,14 @@ export class Viewer {
       gl.uniform1i(this.u.outline, 0); m.doubleSided ? gl.disable(gl.CULL_FACE) : gl.enable(gl.CULL_FACE); gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, 0);
     }
     gl.depthMask(true); gl.disable(gl.BLEND);
-    if (this.skeleton || this.highlight >= 0 || this.shapes) {
+    if (this.skeleton || this.highlight >= 0 || this.shapes || this.guide) {
       const L = this.shapes ? this.shapeLines() : [], P = [], add = (a, i, c) => a.push(...M.position(this.world[i]), ...c), on = new Set([...this.humanNodes]);
       if (this.skeleton) this.json.nodes.forEach((x, i) => { if (!this.world[i] || x.mesh !== undefined) return; const c = this.springNodes.has(i) ? [0.95, 0.55, 0.1] : on.has(i) ? [0.05, 0.5, 0.52] : [0.62, 0.62, 0.66]; x.children?.forEach(k => { if (this.json.nodes[k].mesh === undefined) { add(L, i, c); add(L, k, c); } }); add(P, i, c); });
       const h = this.highlight; if (h >= 0 && this.world[h]) { const c = [0.93, 0.3, 0.12]; this.json.nodes[h].children?.forEach(k => { add(L, h, c); add(L, k, c); }); P.push(...M.position(this.world[h]), ...c); }
       gl.useProgram(this.line); gl.disable(gl.DEPTH_TEST); gl.uniformMatrix4fv(gl.getUniformLocation(this.line, 'VP'), false, VP); gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
       for (const [d, mode] of [[L, gl.LINES], [P, gl.POINTS]]) if (d.length) { gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.DYNAMIC_DRAW); gl.drawArrays(mode, 0, d.length / 6); }
+      if (this.guide) for (const [d, mode] of [[this.guide.lines, gl.LINES], [this.guide.points, gl.POINTS]]) if (d.length) { // 線の太さは変えられないので、ずらして重ね、太く見せる
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.DYNAMIC_DRAW); for (const [x, y] of mode === gl.LINES ? [[0, 0], [1, 0], [0, 1], [1, 1]] : [[0, 0]]) { gl.viewport(x, y, W, H); gl.drawArrays(mode, 0, d.length / 6); } gl.viewport(0, 0, W, H); }
     }
   }
 }

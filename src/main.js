@@ -7,6 +7,8 @@ import { autoColliders } from './colliders.js';
 import { saveSettings, parseSettings, applySettings, settingsName, isSettings, pickSettings, CAPTURED } from './settings.js';
 import { toHex, fromHex, shareLook, sharesLook, slots } from './mtoon.js';
 import { toTPose, inspectPose } from './pose.js';
+import { LOOKS, aim, autoOffset, eyeAngles, eyeQuat, guide, toHead, toModel, lookAtOf, lookBinds, lookWeights } from './lookat.js';
+import * as M from './math.js';
 import { Viewer } from './viewer.js';
 
 const $ = s => document.querySelector(s);
@@ -15,7 +17,7 @@ function h(tag, attrs = {}, ...kids) {
   for (const [k, v] of Object.entries(attrs)) { if (v === undefined || v === false) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v); }
   e.append(...kids.flat().filter(x => x !== null && x !== undefined && x !== false)); return e;
 }
-let state = null, viewer = null, files = new Map(), settings = [], tab = 'model', active = null, armDown = 0, shapes = true;
+let state = null, viewer = null, files = new Map(), settings = [], tab = 'model', active = null, armDown = 0, shapes = true, gaze = { yaw: 0, pitch: 0, follow: false };
 const isModel = n => /\.(fbx|glb|vrm)$/i.test(n), isImage = n => /\.(png|jpe?g)$/i.test(n);
 
 // ---- ファイル受け取り
@@ -45,7 +47,7 @@ async function open(f) {
     const next = await openModel(f.name, await f.arrayBuffer()), config = settings[pickSettings(settings.map(pathOf), pathOf(f))];
     if (config) try { applySettings(next, parseSettings(await config.text())); next.settings = config.name; } catch (e) { next.warnings.push(`${config.name}: ${e.message}`); }
     else if (settings.length) next.warnings.push(`設定ファイルの名前か場所がモデルと合わないため、使いませんでした（同じフォルダの ${settingsName(f.name)} か vssemble.json を使います）`);
-    state = next; armDown = 0; active = null; tab = 'model';
+    next.lookAt.initial = next.lookAt.offset; state = next; gaze = { yaw: 0, pitch: 0, follow: false }; armDown = 0; active = null; tab = 'model';
     viewer ??= new Viewer($('#view')); viewer.weights = []; viewer.rotations = new Map(); viewer.swing = null; $('#arms').value = 0;
     await linkTextures(); document.body.classList.add('loaded'); await refresh(true); renderPanel();
   } finally { document.body.classList.remove('busy'); }
@@ -58,7 +60,7 @@ async function detectAlpha(mats, bytes) {
   const d = x.getImageData(0, 0, c.width, c.height).data; let clear = 0, mid = 0; for (let i = 3; i < d.length; i += 4) { if (d[i] < 8) clear++; else if (d[i] < 247) mid++; }
   for (const m of mats) m.alphaMode = !clear && !mid ? 'OPAQUE' : mid > clear * 0.5 ? 'BLEND' : 'MASK';
 }
-async function refresh(frame) { if (!state) return; viewer.humanNodes = new Set(Object.values(state.map)); await viewer.load(compose(state), frame); applyArms(); status(); }
+async function refresh(frame) { if (!state) return; viewer.humanNodes = new Set(Object.values(state.map)); await viewer.load(compose(state), frame); applyPose(); showGuide(); status(); }
 const notice = t => { $('#notice').textContent = t; $('#notice').hidden = !t; };
 const fail = e => { console.error(e); notice(e.message || '読み込みに失敗しました'); };
 
@@ -84,7 +86,48 @@ const decode = async b => (await createImageBitmap(new Blob([b], { type: imageMi
 const field = (label, control, hint) => h('label', { className: 'field' }, h('span', {}, label), control, hint && h('small', {}, hint));
 const select = (opts, val, on) => { const s = h('select', { onchange: e => on(e.target.value) }, opts.map(([v, t]) => h('option', { value: v }, t))); s.value = val; return s; };
 const toggle = (label, val, on) => h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: val, onchange: e => on(e.target.checked) }), h('span', {}, label));
-function preview(name) { active = name; const e = state.expressions[name]; viewer.setWeights(e ? e.binds : []); }
+function preview(name) { active = name; showFace(); }
+const lookNow = () => lookAtOf(state.doc.json, state.map, state.lookAt), looking = () => gaze.yaw || gaze.pitch;
+function showFace() {
+  viewer.setWeights(state.expressions[active]?.binds ?? (looking() && state.lookAt.type === 'expression' ? lookBinds(state.expressions, lookWeights(lookNow(), gaze.yaw, gaze.pitch)) : []));
+}
+function gazeText() {
+  const { map, expressions } = state, bone = state.lookAt.type === 'bone';
+  if (bone && (map.leftEye === undefined || map.rightEye === undefined)) return '「ボーン」タブで左右の目を割り当てると動きます。';
+  if (!bone && !LOOKS.some(k => expressions[k]?.binds.length)) return '「表情」タブの「視線」にモーフを割り当てると動きます。';
+  if (!looking()) return '正面を見ています。';
+  const look = lookNow(), dir = (v, a, b) => `${!v ? '' : v > 0 ? a + ' ' : b + ' '}${Math.abs(v).toFixed(1)}°`, name = k => PRESETS.find(p => p[0] === k)[1];
+  if (bone) { const a = eyeAngles(look, gaze.yaw, gaze.pitch); return [['左目', a.leftEye], ['右目', a.rightEye]].map(([t, x]) => `${t}：左右 ${dir(x.yaw, '左', '右')}、上下 ${dir(x.pitch, '下', '上')}`).join(' / '); }
+  return Object.entries(lookWeights(look, gaze.yaw, gaze.pitch)).map(([k, w]) => `${name(k)} ${w.toFixed(2)}${expressions[k]?.binds.length ? '' : '（モーフなし）'}`).join(' / ');
+}
+function gazePanel() {
+  const { json } = state.doc, { map, lookAt } = state, eyes = map.leftEye !== undefined && map.rightEye !== undefined;
+  const axis = (t, k) => { const v = () => toModel(json, map, lookNow().offsetFromHeadBone)[k] * 100, max = Math.max(20, Math.ceil(Math.abs(v()))), o = h('output', {}), i = h('input', { type: 'range', min: -max, max, step: 0.1, 'aria-label': `基準位置の${t}`, oninput: () => { const p = toModel(json, map, lookNow().offsetFromHeadBone); p[k] = +i.value / 100; moveOrigin(toHead(json, map, p)); } }); return { el: h('label', { className: 'slide' }, h('span', {}, t), i, o), show: () => { const x = v(); i.value = x; o.textContent = (Math.round(x * 10) / 10 || 0).toFixed(1); } }; };
+  const axes = [axis('左右', 0), axis('上下', 1), axis('前後', 2)];
+  const reset = h('button', { title: 'モデルを読み込んだときの位置に戻します', onclick: () => moveOrigin(lookAt.initial) }, '初期位置に戻す');
+  const origin = map.head === undefined ? [h('h2', {}, '視線の基準位置'), h('p', {}, '「ボーン」タブで頭を割り当てると設定できます。')] : [h('h2', {}, '視線の基準位置'), h('p', { className: 'sub' }, '見る相手への方向を測る起点です。ふつうは両目の中点に置きます。プレビューの十字で確認できます。'), axes.map(a => a.el), h('p', { className: 'sub' }, '頭のボーンからの距離（cm）です。+ がモデルの左、上、前です。動かしても見る相手の位置（オレンジの線の先）は変わらないので、Yaw / Pitch と目の向きの変化を確かめられます。'),
+    h('div', { className: 'actions' }, h('button', { onclick: () => moveOrigin(lookAt.raw?.offset || lookAt.initial ? autoOffset(json, map) : undefined) }, eyes ? '両目の中点に合わせる' : '頭の 6 cm 上に合わせる'), reset)];
+  const row = (t, k, a, b) => { const out = h('output', {}), i = h('input', { type: 'range', step: 0.1, 'aria-label': t, oninput: () => { gaze[k] = +i.value; gaze.follow = false; gaze.target = null; showGaze(); } }); return { el: h('label', { className: 'slide' }, h('span', {}, t), i, out), show: () => { const look = lookNow(), max = Math.max(1, look[a].inputMaxValue ?? 90, look[b].inputMaxValue ?? 90), v = Math.round(gaze[k] * 10) / 10 || 0; i.min = -max; i.max = max; i.value = v; out.textContent = `${v}°`; } }; };
+  const rows = [row('Yaw', 'yaw', 'rangeMapHorizontalInner', 'rangeMapHorizontalOuter'), row('Pitch', 'pitch', 'rangeMapVerticalDown', 'rangeMapVerticalUp')], follow = toggle('カーソルを目で追う', gaze.follow, v => { gaze.follow = v; }), text = h('p', { className: 'sub' });
+  gazeView = () => { [...rows, ...axes].forEach(r => r.show()); reset.disabled = lookAt.offset === lookAt.initial; follow.firstChild.checked = gaze.follow; text.textContent = gazeText(); }; gazeView();
+  return [origin, h('h2', {}, '視線の動かし方'), field('方式', select([['bone', '目のボーンを回す'], ['expression', '視線の表情を使う']], lookAt.type, v => { lookAt.type = v; showGaze(); renderPanel(); })),
+    [['horizontalInput', '左右が最大になる Yaw', 1, 180], ['horizontal', '左右の最大角度', 0, 90], ['verticalInput', '上下が最大になる Pitch', 1, 90], ['vertical', '上下の最大角度', 0, 90]].filter(([k]) => lookAt.type === 'bone' || k.endsWith('Input')).map(([k, t, min, max]) => field(t, h('input', { type: 'number', min, max, value: lookAt[k], onchange: ev => { const v = ev.target.valueAsNumber; if (Number.isFinite(v)) lookAt[k] = Math.max(min, Math.min(max, v)); ev.target.value = lookAt[k]; const g = { horizontalInput: 'yaw', verticalInput: 'pitch' }[k]; if (g && !gaze.follow && Math.abs(gaze[g]) > lookAt[k]) { gaze[g] = Math.sign(gaze[g]) * lookAt[k]; gaze.target = null; } showGaze(); } }))),
+    h('p', { className: 'sub' }, lookAt.type === 'bone' ? 'Yaw / Pitch がこの値になると、目が最大角度まで回ります。小さくすると、少しの視線でもよく動きます。' : 'Yaw / Pitch がこの値になると、視線の表情が最大になります。小さくすると、少しの視線でもよく動きます。'),
+    h('h2', {}, '動きを確認'), toggle('方向の線を表示', guides, v => { guides = v; showGaze(); }), h('ul', { className: 'legend' }, h('li', { className: 'input' }, '実線：入力した Yaw / Pitch の方向'), lookAt.type === 'bone' && h('li', { className: 'actual' }, '点線：左右の目が実際に向く方向')), follow, rows.map(r => r.el), text, h('button', { onclick: () => { gaze = { yaw: 0, pitch: 0, follow: false }; showGaze(); } }, '正面に戻す'), h('p', { className: 'sub' }, 'VRM に入力する、見る相手の方向です。Yaw は + がモデルの左、Pitch は + が下です。スライダーの端で、目の動きが最大になります。書き出しには影響しません。')];
+}
+let gazeView = null, guides = true;
+// 見る相手の位置。Yaw / Pitch で決めたときは、線の先にいるとみなす
+const eyeOrigin = () => { const w = viewer.world[state.map.head]; return w && M.point(w, lookNow().offsetFromHeadBone); }, reach = () => Math.max(0.05, (viewer.world[state.map.head]?.[13] ?? 1.4) * 0.25);
+function moveOrigin(offset) { // 相手を動かさずに基準位置を変え、Yaw / Pitch を求め直す
+  const o = eyeOrigin(), d = M.dir(M.qmat(eyeQuat(gaze)), [0, 0, reach()]), target = gaze.target ?? o.map((v, k) => v + d[k]);
+  state.lookAt.offset = offset; Object.assign(gaze, aim(eyeOrigin(), target), { target }); showGaze();
+}
+function showGuide() { const w = viewer.world; viewer.guide = tab === 'gaze' && guides ? guide(lookNow(), w, state.map, gaze.yaw, gaze.pitch, reach(), gaze.target ? Math.hypot(...M.sub(gaze.target, eyeOrigin())) : undefined) : null; viewer.draw(); }
+function showGaze() { applyPose(); showGuide(); showFace(); gazeView?.(); }
+let pointer = null;
+function follow(e) { // 描画は1フレームに1回にまとめる
+  if (!gaze.follow) return; if (!pointer) requestAnimationFrame(() => { const p = pointer; pointer = null; const w = state && viewer.world[state.map.head]; if (!gaze.follow || !w) return; const o = eyeOrigin(), target = viewer.pointAt(p, o); Object.assign(gaze, aim(o, target), { target }); showGaze(); }); pointer = e;
+}
 
 const panels = {
   model() {
@@ -97,7 +140,7 @@ const panels = {
   },
   bones() {
     const nodes = state.doc.json.nodes.map((n, i) => [String(i), n.name ?? `node_${i}`]).filter(([i]) => state.doc.json.nodes[i].mesh === undefined);
-    const row = b => { const s = select([['', '（なし）'], ...nodes], String(state.map[b.name] ?? ''), v => { if (v === '') delete state.map[b.name]; else state.map[b.name] = +v; refit(); viewer.highlight = v === '' ? -1 : +v; viewer.humanNodes = new Set(Object.values(state.map)); viewer.draw(); s.closest('.bone').classList.toggle('missing', b.required && v === ''); applyArms(); status(); }); s.addEventListener('focus', () => { viewer.highlight = state.map[b.name] ?? -1; viewer.draw(); });
+    const row = b => { const s = select([['', '（なし）'], ...nodes], String(state.map[b.name] ?? ''), v => { if (v === '') delete state.map[b.name]; else state.map[b.name] = +v; if (b.name === 'head') { delete state.lookAt.offset; delete state.lookAt.initial; } refit(); viewer.highlight = v === '' ? -1 : +v; viewer.humanNodes = new Set(Object.values(state.map)); viewer.draw(); s.closest('.bone').classList.toggle('missing', b.required && v === ''); applyPose(); status(); }); s.addEventListener('focus', () => { viewer.highlight = state.map[b.name] ?? -1; viewer.draw(); });
       return h('label', { className: 'bone' + (b.required && state.map[b.name] === undefined ? ' missing' : '') }, h('span', {}, b.label, b.required && h('i', {}, '必須')), s); };
     const g = (t, f, openIt) => h('details', { open: openIt }, h('summary', {}, t), BONES.filter(f).map(row));
     return [h('div', { className: 'head' }, h('h2', {}, 'ボーンの割り当て'), h('button', { className: 'quiet', onclick: () => { state.map = autoMap(state.doc.json); refit(); refresh(); renderPanel(); } }, '自動でやり直す')), h('p', { className: 'sub' }, '項目を選ぶと、該当するボーンがプレビューで赤く表示されます。'),
@@ -107,9 +150,9 @@ const panels = {
     const morphs = listMorphs(state.doc.json); if (!morphs.length) return [h('h2', {}, '表情'), h('p', {}, 'このモデルにはモーフがないため、表情を設定できません。')];
     const id = m => `${m.node}:${m.index}`, multi = new Set(morphs.map(m => m.node)).size > 1, label = m => multi ? `${m.name}（${m.mesh}）` : m.name;
     const names = Object.keys(state.expressions), cur = active && state.expressions[active] ? active : names[0]; if (cur !== active) preview(cur);
-    const e = state.expressions[cur], info = PRESETS.find(p => p[0] === cur), show = () => { viewer.setWeights(e.binds); status(); };
+    const e = state.expressions[cur], info = PRESETS.find(p => p[0] === cur), show = () => { showFace(); status(); };
     const chips = g => h('div', { className: 'chips' }, h('span', {}, g), h('div', {}, names.filter(n => g === '追加' ? state.expressions[n].custom : PRESETS.find(p => p[0] === n)?.[2] === g).map(n => h('button', { className: (n === cur ? 'on' : '') + (state.expressions[n].binds.length || state.expressions[n].extra ? '' : ' empty'), 'aria-pressed': String(n === cur), title: n, onclick: () => { preview(n); renderPanel(); } }, PRESETS.find(p => p[0] === n)?.[1] ?? n))));
-    const ov = (k, t) => field(t, select([['none', '抑制しない'], ['block', '止める'], ['blend', '弱める']], e[k], v => { e[k] = v; }));
+    const ov = (k, t) => field(t, select([['none', '抑制しない'], ['block', '止める'], ['blend', '弱める']], e[k], v => { e[k] = v; show(); }));
     const nameInput = h('input', { placeholder: '新しい表情の名前', 'aria-label': '新しい表情の名前' });
     return [h('div', { className: 'head' }, h('h2', {}, '表情'), h('button', { className: 'quiet', onclick: () => { state.expressions = autoExpressions(state.doc); preview('happy'); status(); renderPanel(); } }, '自動でやり直す')),
       ['感情', '口', 'まばたき', '視線', 'その他'].map(chips), names.some(n => state.expressions[n].custom) && chips('追加'),
@@ -118,10 +161,9 @@ const panels = {
         e.extra && h('p', { className: 'sub' }, '元のVRMの、色やテクスチャを変える設定を引き継ぎます（プレビューには表示されません）。'), !e.binds.length && !e.extra && h('p', { className: 'sub' }, 'モーフが割り当てられていません。空のプリセットは書き出されません。'),
         e.binds.map((b, i) => { const out = h('output', {}, b.weight.toFixed(2)); return h('div', { className: 'bind' }, select(morphs.map(m => [id(m), label(m)]), id(b), v => { [b.node, b.index] = v.split(':').map(Number); show(); }), h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: b.weight, 'aria-label': 'ウェイト', oninput: ev => { b.weight = +ev.target.value; out.textContent = b.weight.toFixed(2); show(); } }), out, h('button', { className: 'quiet', 'aria-label': 'モーフを外す', onclick: () => { e.binds.splice(i, 1); show(); renderPanel(); } }, '外す')); }),
         h('button', { onclick: () => { const m = morphs.find(m => !e.binds.some(b => id(b) === id(m))); if (m) e.binds.push({ node: m.node, index: m.index, weight: 1 }); show(); renderPanel(); } }, 'モーフを追加'),
-        h('details', {}, h('summary', {}, '他の動きとの重なり'), ov('overrideBlink', 'まばたき'), ov('overrideLookAt', '視線'), ov('overrideMouth', '口の動き'), toggle('オンかオフだけで切り替える', e.isBinary, v => { e.isBinary = v; }))),
-      h('h2', {}, '視線の動かし方'), field('方式', select([['bone', '目のボーンを回す'], ['expression', '視線の表情を使う']], state.lookAt.type, v => { state.lookAt.type = v; renderPanel(); })),
-      state.lookAt.type === 'bone' && [['horizontal', '左右の最大角度'], ['vertical', '上下の最大角度']].map(([k, t]) => field(t, h('input', { type: 'number', min: 0, max: 90, value: state.lookAt[k], onchange: ev => { state.lookAt[k] = Math.max(0, Math.min(90, +ev.target.value || 0)); ev.target.value = state.lookAt[k]; } })))];
+        h('details', {}, h('summary', {}, '他の動きとの重なり'), ov('overrideBlink', 'まばたき'), ov('overrideLookAt', '視線'), ov('overrideMouth', '口の動き'), toggle('オンかオフだけで切り替える', e.isBinary, v => { e.isBinary = v; show(); }))),];
   },
+  gaze: gazePanel,
   springs() {
     const name = i => state.doc.json.nodes[i].name ?? `node_${i}`, show = () => { viewer.setSprings(compose(state).json); showSprings(); status(); }, swinging = viewer.swing && !viewer.swing.end;
     const slider = (g, k, t, max, hint, min = 0) => { const out = h('output', {}, g[k].toFixed(2)); return h('div', { className: 'slide' }, h('span', {}, t), h('input', { type: 'range', min, max, step: 0.01, value: g[k], 'aria-label': `${g.label}の${t}`, title: hint, oninput: e => { setParam(g, k, +e.target.value); out.textContent = g[k].toFixed(2); }, onchange: show }), out); };
@@ -172,19 +214,20 @@ const panels = {
 function renderPanel() {
   if (!state) return; const p = $('#panel'), y = p.scrollTop, same = p.dataset.tab === tab; p.dataset.tab = tab;
   document.querySelectorAll('[data-tab][role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
-  if (tab !== 'expressions') { active = null; viewer.setWeights([]); } if (tab !== 'bones') viewer.highlight = -1; if (tab !== 'springs') viewer.stopSwing(); else if (!same) viewer.setSprings(compose(state).json); // ほかのタブでの変更を反映する
+  if (tab !== 'expressions') { active = null; if (tab !== 'gaze') viewer.setWeights([]); } if (tab !== 'gaze') { gazeView = null; if (gaze.follow || looking()) { gaze = { yaw: 0, pitch: 0, follow: false }; applyPose(); } } if (tab !== 'bones') viewer.highlight = -1; if (tab !== 'springs') viewer.stopSwing(); else if (!same) viewer.setSprings(compose(state).json); // ほかのタブでの変更を反映する
   viewer.skeleton = $('#skeleton').checked || tab === 'bones' || (tab === 'springs' && !(viewer.swing && !viewer.swing.end)); showSprings(); // 揺らしている間は、見た目を確認できるようにボーンを隠す
-  p.replaceChildren(...panels[tab]().flat(3).filter(Boolean)); p.scrollTop = same ? y : 0; status();
+  p.replaceChildren(...panels[tab]().flat(3).filter(Boolean)); p.scrollTop = same ? y : 0; if (tab === 'gaze') showGaze(); else showGuide(); status();
 }
 const refit = () => { state.colliders = autoColliders(state.doc, state.map, state.springs, state.colliders); }; // 割り当てが変わったら、当たり判定を付け直す
 function showSprings() { viewer.shapes = tab === 'springs' && shapes; viewer.springNodes = new Set(tab === 'springs' ? activeChains(state.springs).flatMap(c => c.nodes) : []); viewer.draw(); }
-function applyArms() { const a = armDown * Math.PI / 360, m = new Map(); for (const [k, s] of [['leftUpperArm', -1], ['rightUpperArm', 1]]) if (state?.map[k] !== undefined && a) m.set(state.map[k], [0, 0, s * Math.sin(a), Math.cos(a)]); viewer?.setRotations(m); }
+function applyPose() { const a = armDown * Math.PI / 360, m = new Map(); for (const [k, s] of [['leftUpperArm', -1], ['rightUpperArm', 1]]) if (state?.map[k] !== undefined && a) m.set(state.map[k], [0, 0, s * Math.sin(a), Math.cos(a)]); if (state && looking() && state.lookAt.type === 'bone') for (const [k, a] of Object.entries(eyeAngles(lookNow(), gaze.yaw, gaze.pitch))) if (state.map[k] !== undefined) m.set(state.map[k], eyeQuat(a));
+  viewer?.setRotations(m); }
 
 // ---- 操作の登録
 for (const i of document.querySelectorAll('input[data-open]')) i.addEventListener('change', e => { receive([...e.target.files]); e.target.value = ''; });
 document.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); }); document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
 document.addEventListener('drop', async e => { e.preventDefault(); document.body.classList.remove('drag'); try { receive(await fromDrop(e.dataTransfer)); } catch (x) { fail(x); } });
 const tabs = [...document.querySelectorAll('[role=tab]')]; tabs.forEach((b, i) => { b.addEventListener('click', () => { tab = b.dataset.tab; renderPanel(); }); b.addEventListener('keydown', e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; n.focus(); n.click(); } }); });
-$('#skeleton').addEventListener('change', renderPanel); $('#arms').addEventListener('input', e => { armDown = +e.target.value; applyArms(); });
-$('#fit').addEventListener('click', () => viewer.frame()); $('#face').addEventListener('click', () => { const w = viewer.world[state.map.head]; if (w) viewer.frame([w[12], w[13] + 0.08, w[14]]); });
+$('#skeleton').addEventListener('change', renderPanel); $('#arms').addEventListener('input', e => { armDown = +e.target.value; applyPose(); });
+$('#view').addEventListener('pointermove', follow); $('#front').addEventListener('click', () => viewer.turn(0)); $('#side').addEventListener('click', () => viewer.turn(Math.PI / 2)); $('#fit').addEventListener('click', () => viewer.frame()); $('#face').addEventListener('click', () => { const w = viewer.world[state.map.head]; if (w) viewer.frame([w[12], w[13] + 0.08, w[14]]); });
 $('#export').addEventListener('click', exportVrm); $('#save').addEventListener('click', saveJson);

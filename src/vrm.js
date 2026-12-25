@@ -1,3 +1,4 @@
+import { lookAtOf } from './lookat.js';
 // glTF ドキュメント + 編集内容 → VRM 1.0 (.vrm)
 import { BinWriter, writeGlb } from './glb.js';
 import { checkHumanoid } from './humanoid.js';
@@ -10,7 +11,7 @@ export const LICENSE_URL = 'https://vrm.dev/licenses/1.0/';
 export const defaultMeta = () => ({ name: '', version: '1.0', authors: '', copyrightInformation: '', contactInformation: '', references: '', thirdPartyLicenses: '', otherLicenseUrl: '',
   avatarPermission: 'onlyAuthor', commercialUsage: 'personalNonProfit', creditNotation: 'required', modification: 'prohibited', allowRedistribution: false,
   allowExcessivelyViolentUsage: false, allowExcessivelySexualUsage: false, allowPoliticalOrReligiousUsage: false, allowAntisocialOrHateUsage: false });
-export const defaultLookAt = map => ({ type: map.leftEye !== undefined && map.rightEye !== undefined ? 'bone' : 'expression', horizontal: 10, vertical: 10 });
+export const defaultLookAt = map => ({ type: map.leftEye !== undefined && map.rightEye !== undefined ? 'bone' : 'expression', horizontal: 10, vertical: 10, horizontalInput: 90, verticalInput: 90 });
 const EXTENDED = 'VRMC_springBone_extended_collider';
 const lines = s => String(s ?? '').split(/[\n,、]/).map(v => v.trim()).filter(Boolean);
 export const imageMime = b => b?.[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 ? 'image/png' : b?.[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : null;
@@ -88,12 +89,7 @@ export function compose({ doc, map, expressions, springs, colliders, meta, lookA
   const expr = e => ({ ...(e.binds.length && { morphTargetBinds: e.binds.map(b => ({ node: b.node, index: b.index, weight: b.weight })) }), ...e.extra, isBinary: e.isBinary, overrideBlink: e.overrideBlink, overrideLookAt: e.overrideLookAt, overrideMouth: e.overrideMouth });
   const preset = {}, custom = {};
   for (const [k, e] of Object.entries(expressions)) if (e.custom) custom[k] = expr(e); else if (e.binds.length || e.extra) preset[k] = expr(e);
-  // 視線の基準点：両目の中点（なければ頭の少し前）を、頭ボーンからのモデル空間オフセットで表す
-  const wm = worldMatrices(json), head = M.position(wm[map.head] ?? M.ident());
-  const eyes = [map.leftEye, map.rightEye].filter(i => wm[i]).map(i => M.position(wm[i]));
-  const offsetFromHeadBone = lookAt.raw?.offset ?? (eyes.length === 2 ? [0, 1, 2].map(k => (eyes[0][k] + eyes[1][k]) / 2 - head[k]) : [0, 0.06, 0]);
-  const bone = lookAt.type === 'bone', range = v => ({ inputMaxValue: 90, outputScale: bone ? v : 1 });
-  const look = (name, k) => lookAt.raw?.type === lookAt.type && lookAt.raw[k] === lookAt[k] && lookAt.raw.ranges[name] ? { [name]: structuredClone(lookAt.raw.ranges[name]) } : { [name]: range(lookAt[k]) };
+  const wm = worldMatrices(json);
   const items = k => meta.raw?.[k]?.text === meta[k] ? meta.raw[k].value : lines(meta[k]); // 変えていなければ、読み込んだ配列をそのまま使う
   const text = {}; for (const k of ['version', 'copyrightInformation', 'contactInformation', 'thirdPartyLicenses', 'otherLicenseUrl']) if (meta[k]?.trim()) text[k] = meta[k].trim();
   const flags = {}; for (const k of ['avatarPermission', 'commercialUsage', 'creditNotation', 'modification', 'allowRedistribution', 'allowExcessivelyViolentUsage', 'allowExcessivelySexualUsage', 'allowPoliticalOrReligiousUsage', 'allowAntisocialOrHateUsage']) flags[k] = meta[k];
@@ -102,7 +98,7 @@ export function compose({ doc, map, expressions, springs, colliders, meta, lookA
     meta: { name: meta.name.trim(), authors: items('authors'), ...text, ...(items('references').length && { references: items('references') }), ...(thumb !== undefined && { thumbnailImage: thumb }), licenseUrl: LICENSE_URL, ...flags },
     humanoid: { humanBones: Object.fromEntries(Object.entries(map).map(([k, node]) => [k, { node }])) },
     firstPerson: { meshAnnotations: json.nodes.flatMap((n, node) => n.mesh === undefined ? [] : [{ node, type: firstPerson?.get(node) ?? 'auto' }]) },
-    lookAt: { offsetFromHeadBone, type: lookAt.type, ...look('rangeMapHorizontalInner', 'horizontal'), ...look('rangeMapHorizontalOuter', 'horizontal'), ...look('rangeMapVerticalDown', 'vertical'), ...look('rangeMapVerticalUp', 'vertical') },
+    lookAt: lookAtOf(json, map, lookAt),
     expressions: { ...(Object.keys(preset).length && { preset }), ...(Object.keys(custom).length && { custom }) },
   } };
   const springBone = buildSprings(json, springs, wm, colliders, map);

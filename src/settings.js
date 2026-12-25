@@ -39,7 +39,7 @@ export function saveSettings(state) {
   const { json } = state.doc, node = nodeNames(json), morph = morphNames(json), mat = materialNames(json), auto = autoMap(json);
   const bones = {}; for (const { name } of BONES) if (state.map[name] !== undefined) bones[name] = node.key(state.map[name]); else if (auto[name] !== undefined) bones[name] = null; // null は「割り当てない」
   return {
-    format: 'vssemble', version: VERSION, tpose: !!state.tpose, meta: Object.fromEntries(Object.keys(defaultMeta()).map(k => [k, state.meta[k]])), ...(state.thumbnail.file && { thumbnail: state.thumbnail.captured ? toDataUrl(state.thumbnail.bytes) : state.thumbnail.file }), bones, lookAt: { type: state.lookAt.type, horizontal: state.lookAt.horizontal, vertical: state.lookAt.vertical },
+    format: 'vssemble', version: VERSION, tpose: !!state.tpose, meta: Object.fromEntries(Object.keys(defaultMeta()).map(k => [k, state.meta[k]])), ...(state.thumbnail.file && { thumbnail: state.thumbnail.captured ? toDataUrl(state.thumbnail.bytes) : state.thumbnail.file }), bones, lookAt: { type: state.lookAt.type, horizontal: state.lookAt.horizontal, vertical: state.lookAt.vertical, horizontalInput: state.lookAt.horizontalInput, verticalInput: state.lookAt.verticalInput, ...(state.lookAt.offset && { offset: state.lookAt.offset }) },
     expressions: Object.fromEntries(Object.entries(state.expressions).map(([k, e]) => [k, { ...(e.custom && { custom: true }), morphs: e.binds.map(b => ({ morph: morph.key(b), weight: b.weight })), isBinary: e.isBinary, ...Object.fromEntries(OVERRIDES.map(o => [o, e[o]])) }])),
     springs: Object.fromEntries(state.springs.map(g => [g.kind, { on: g.on, ...Object.fromEntries(Object.keys(SPRING).map(k => [k, g[k]])), collide: g.collide, off: g.chains.filter(c => !c.on).map(c => node.key(c.nodes[0])) }])),
     colliders: Object.fromEntries(state.colliders.map(({ part, on, size }) => [part, { on, size }])),
@@ -73,7 +73,8 @@ export function applySettings(state, s) {
   for (const k of Object.keys(defaultMeta())) take(state.meta, obj(s.meta), k, k in ENUMS ? oneOf(...ENUMS[k]) : typeof defaultMeta()[k] === 'boolean' ? bool : text, 'meta');
   if (text(s.thumbnail) && s.thumbnail.startsWith('data:')) { const bytes = fromDataUrl(s.thumbnail); if (bytes) state.thumbnail = { file: CAPTURED, bytes, captured: true }; else invalid.push('thumbnail'); }
   else if (text(s.thumbnail) && s.thumbnail) { if (state.thumbnail.captured || key(s.thumbnail) !== key(state.thumbnail.file)) state.thumbnail = { file: s.thumbnail, bytes: null }; } else if (s.thumbnail !== undefined) invalid.push('thumbnail');
-  take(state.lookAt, obj(s.lookAt), 'type', oneOf('bone', 'expression'), 'lookAt'); for (const k of ['horizontal', 'vertical']) take(state.lookAt, obj(s.lookAt), k, within(0, 90), 'lookAt');
+  take(state.lookAt, obj(s.lookAt), 'type', oneOf('bone', 'expression'), 'lookAt'); for (const k of ['horizontal', 'vertical']) take(state.lookAt, obj(s.lookAt), k, within(0, 90), 'lookAt'); take(state.lookAt, obj(s.lookAt), 'horizontalInput', within(1, 180), 'lookAt'); take(state.lookAt, obj(s.lookAt), 'verticalInput', within(1, 90), 'lookAt');
+  take(state.lookAt, obj(s.lookAt), 'offset', v => Array.isArray(v) && v.length === 3 && v.every(within(-10, 10)), 'lookAt'); // 頭ボーンのローカル座標（メートル）
 
   for (const [k, v] of entries(s.expressions)) {
     const src = obj(v), preset = PRESETS.some(p => p[0] === k), e = { ...newExpression(), ...(!preset && { custom: true }) };

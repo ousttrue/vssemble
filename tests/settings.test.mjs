@@ -14,7 +14,7 @@ async function open({ first = [], extra = EXTRA, morphs = ['joy', 'odd'], materi
 }
 const id = (s, n) => s.doc.json.nodes.findIndex(x => x.name === n), roundTrip = s => parseSettings(JSON.stringify(saveSettings(s)));
 async function edited() {
-  const s = await open(); toTPose(s.doc.json, s.map); s.tpose = true; Object.assign(s.meta, { name: '名前', authors: 'A、B', commercialUsage: 'corporation', allowRedistribution: true }); s.map.jaw = id(s, 'Chin'); s.lookAt.type = 'bone'; s.lookAt.vertical = 25;
+  const s = await open(); toTPose(s.doc.json, s.map); s.tpose = true; Object.assign(s.meta, { name: '名前', authors: 'A、B', commercialUsage: 'corporation', allowRedistribution: true }); s.map.jaw = id(s, 'Chin'); s.lookAt.type = 'bone'; s.lookAt.vertical = 25; s.lookAt.offset = [.01, .02, .03]; s.lookAt.horizontalInput = 45;
   s.expressions.happy.binds = []; s.expressions.angry = { ...s.expressions.angry, binds: [{ node: id(s, 'Body'), index: 1, weight: .4 }], overrideMouth: 'block' }; s.expressions['ドヤ'] = { ...s.expressions.sad, binds: [{ node: id(s, 'Body'), index: 0, weight: 1 }], custom: true };
   const hair = s.springs.find(g => g.kind === 'hair'); hair.stiffness = 2.5; hair.chains.find(c => c.nodes[0] === id(s, 'HairB1')).on = false; s.springs = s.springs.filter(g => g.kind !== 'other'); s.colliders[0].size = 1.5; s.colliders[1].on = false; Object.assign(s.materials[1], { shading: 'unlit', alphaMode: 'BLEND', file: 'cloth.png' }); Object.assign(s.materials[0].look, { outlineMode: 'worldCoordinates', outlineWidth: .003, rimColor: [.1, .2, .3], glowStrength: 2 }); return s;
 }

@@ -38,7 +38,8 @@ function importLookAt(map, src) {
   if (!src) return defaultLookAt(map);
   const look = defaultLookAt(map); if (['bone', 'expression'].includes(src.type)) look.type = src.type;
   if (look.type === 'bone') { look.horizontal = num(src.rangeMapHorizontalOuter?.outputScale, 10); look.vertical = num(src.rangeMapVerticalDown?.outputScale, 10); }
-  look.raw = { type: look.type, horizontal: look.horizontal, vertical: look.vertical, offset: vec(src.offsetFromHeadBone), ranges: structuredClone(Object.fromEntries(Object.keys(RANGES).filter(k => src[k]).map(k => [k, src[k]]))) };
+  look.horizontalInput = num(src.rangeMapHorizontalOuter?.inputMaxValue, 90); look.verticalInput = num(src.rangeMapVerticalDown?.inputMaxValue, 90);
+  look.raw = { type: look.type, horizontal: look.horizontal, vertical: look.vertical, horizontalInput: look.horizontalInput, verticalInput: look.verticalInput, offset: vec(src.offsetFromHeadBone), ranges: structuredClone(Object.fromEntries(Object.keys(RANGES).filter(k => src[k]).map(k => [k, src[k]]))) };
   return look;
 }
 
