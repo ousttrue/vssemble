@@ -10,12 +10,12 @@
 </head>
 <body>
 <header><h1>Vssemble</h1><p>FBX・GLBからVRM 1.0へ</p>
-  <div class="open"><label class="button">ファイルを開く<input type="file" multiple data-open accept=".fbx,.glb,.vrm,.png,.jpg,.jpeg"></label><label class="button">フォルダを開く<input type="file" webkitdirectory data-open></label></div></header>
+  <div class="open"><label class="button">ファイルを開く<input type="file" multiple data-open accept=".fbx,.glb,.vrm,.png,.jpg,.jpeg,.json"></label><label class="button">フォルダを開く<input type="file" webkitdirectory data-open></label></div></header>
 <p id="notice" role="alert" hidden></p>
 <main>
   <section class="stage" aria-label="プレビュー">
     <canvas id="view" tabindex="0" aria-label="モデルのプレビュー。ドラッグで回転、ホイールで拡大"></canvas>
-    <div class="empty"><h2>モデルをここにドロップ</h2><p>FBXは、テクスチャも含めたフォルダごと入れると自動で結び付きます。</p><p>ファイルはこのブラウザの中だけで処理され、どこにも送信されません。</p></div>
+    <div class="empty"><h2>モデルをここにドロップ</h2><p>FBXは、テクスチャや設定ファイルも含めたフォルダごと入れると自動で結び付きます。</p><p>ファイルはこのブラウザの中だけで処理され、どこにも送信されません。</p></div>
     <div class="tools"><button id="fit">全身</button><button id="face">顔</button><label class="check"><input type="checkbox" id="skeleton"><span>ボーン</span></label><label class="arms"><span>腕を下ろす</span><input type="range" id="arms" min="0" max="80" value="0"></label></div>
   </section>
   <aside>

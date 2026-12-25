@@ -4,6 +4,7 @@ import { BONES, autoMap } from './humanoid.js';
 import { PRESETS, listMorphs, newExpression, autoExpressions } from './expressions.js';
 import { autoSprings, activeChains, setParam } from './springs.js';
 import { autoColliders } from './colliders.js';
+import { saveSettings, parseSettings, applySettings, settingsName, isSettings, pickSettings } from './settings.js';
 import { toTPose, inspectPose } from './pose.js';
 import { Viewer } from './viewer.js';
 
@@ -13,23 +14,25 @@ function h(tag, attrs = {}, ...kids) {
   for (const [k, v] of Object.entries(attrs)) { if (v === undefined || v === false) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v); }
   e.append(...kids.flat().filter(x => x !== null && x !== undefined && x !== false)); return e;
 }
-let state = null, viewer = null, files = new Map(), tab = 'model', active = null, armDown = 0, shapes = true;
+let state = null, viewer = null, files = new Map(), settings = [], tab = 'model', active = null, armDown = 0, shapes = true;
 const isModel = n => /\.(fbx|glb|vrm)$/i.test(n), isImage = n => /\.(png|jpe?g)$/i.test(n);
 
 // ---- ファイル受け取り
+const dropped = new WeakMap(), pathOf = f => dropped.get(f) ?? (f.webkitRelativePath || f.name); // ドロップしたファイルには相対パスが付かないため、別に覚えておく
 async function fromDrop(dt) {
   const entries = [...dt.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean); if (!entries.length) return [...dt.files];
-  const out = []; const walk = async e => { if (e.isFile) { if (isModel(e.name) || isImage(e.name)) out.push(await new Promise((r, j) => e.file(r, j))); return; } const rd = e.createReader(); for (;;) { const b = await new Promise((r, j) => rd.readEntries(r, j)); if (!b.length) break; for (const x of b) await walk(x); } };
+  const out = []; const walk = async e => { if (e.isFile) { if (isModel(e.name) || isImage(e.name) || isSettings(e.name)) { const f = await new Promise((r, j) => e.file(r, j)); dropped.set(f, e.fullPath.replace(/^\//, '')); out.push(f); } return; } const rd = e.createReader(); for (;;) { const b = await new Promise((r, j) => rd.readEntries(r, j)); if (!b.length) break; for (const x of b) await walk(x); } };
   for (const e of entries) await walk(e); return out;
 }
 async function receive(list) {
-  notice(''); const models = list.filter(f => isModel(f.name)), images = list.filter(f => isImage(f.name));
+  notice(''); const models = list.filter(f => isModel(f.name)), images = list.filter(f => isImage(f.name)), configs = list.filter(f => isSettings(f.name));
   try {
-    if (models.length) files = new Map(); for (const f of images) files.set(f.name.toLowerCase().normalize('NFC'), f);
+    if (models.length) { files = new Map(); settings = configs; } for (const f of images) files.set(f.name.toLowerCase().normalize('NFC'), f);
     if (models.length === 1) await open(models[0]);
     else if (models.length > 1) choose(models);
+    else if (configs.length && state) { applySettings(state, parseSettings(await configs[0].text())); await linkTextures(); await refresh(true); renderPanel(); notice(`${configs[0].name} を適用しました`); }
     else if (images.length && state) { if (!await linkTextures()) notice('モデルが参照するファイル名と一致する画像がありません。「素材」タブで個別に指定できます。'); await refresh(); renderPanel(); }
-    else notice(images.length ? '先にFBXかGLBを読み込んでください。' : 'FBX、GLB、PNG、JPEGのいずれかを選んでください。');
+    else notice(images.length || configs.length ? '先にFBXかGLBを読み込んでください。' : 'FBX、GLB、PNG、JPEGのいずれかを選んでください。');
   } catch (e) { fail(e); }
 }
 function choose(models) {
@@ -38,12 +41,17 @@ function choose(models) {
 async function open(f) {
   document.body.classList.add('busy');
   try {
-    const next = await openModel(f.name, await f.arrayBuffer()); state = next; armDown = 0; active = null; tab = 'model';
+    const next = await openModel(f.name, await f.arrayBuffer()), config = settings[pickSettings(settings.map(pathOf), pathOf(f))];
+    if (config) try { applySettings(next, parseSettings(await config.text())); next.settings = config.name; } catch (e) { next.warnings.push(`${config.name}: ${e.message}`); }
+    else if (settings.length) next.warnings.push(`設定ファイルの名前か場所がモデルと合わないため、使いませんでした（同じフォルダの ${settingsName(f.name)} か vssemble.json を使います）`);
+    state = next; armDown = 0; active = null; tab = 'model';
     viewer ??= new Viewer($('#view')); viewer.weights = []; viewer.rotations = new Map(); viewer.swing = null; $('#arms').value = 0;
     await linkTextures(); document.body.classList.add('loaded'); await refresh(true); renderPanel();
   } finally { document.body.classList.remove('busy'); }
 }
-async function linkTextures() { let n = 0; for (const m of state.materials) { const f = m.file && !m.bytes && files.get(m.file.toLowerCase().normalize('NFC')); if (f) { const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) continue; n += attachTexture(state, m.file, b); await detectAlpha(state.materials.filter(x => x.bytes === b), b); } } return n; }
+async function linkTextures() { let n = 0; // 設定ファイルで指定された画像がなければ、モデルに埋め込まれた画像に戻す
+  for (const m of state.materials) { const f = m.file && !m.bytes && files.get(m.file.toLowerCase().normalize('NFC')); if (f) { const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) continue; n += attachTexture(state, m.file, b); await detectAlpha(state.materials.filter(x => x.bytes === b && !x.alphaFixed), b); } }
+  for (const m of state.materials) { if (!m.bytes && m.embedded) Object.assign(m, m.embedded); delete m.embedded; } return n; }
 async function detectAlpha(mats, bytes) {
   const im = await createImageBitmap(new Blob([bytes], { type: imageMime(bytes) }), { premultiplyAlpha: 'none' }), s = Math.min(1, 1024 / Math.max(im.width, im.height)), c = new OffscreenCanvas(Math.max(1, im.width * s | 0), Math.max(1, im.height * s | 0)), x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(im, 0, 0, c.width, c.height); im.close();
   const d = x.getImageData(0, 0, c.width, c.height).data; let clear = 0, mid = 0; for (let i = 3; i < d.length; i += 4) { if (d[i] < 8) clear++; else if (d[i] < 247) mid++; }
@@ -60,8 +68,9 @@ function status() {
   $('#export').disabled = errors.length > 0; $('#ready').textContent = errors.length ? `書き出すには ${errors.length} 件の修正が必要です` : 'VRM 1.0として書き出せます';
   for (const [k, re] of [['springs', /^揺れもの/], ['bones', /^(?!揺れもの).*(ボーン|左|右|胸|向い)/], ['meta', /入力|URL/]]) document.querySelector(`[data-tab=${k}]`)?.classList.toggle('bad', errors.some(e => re.test(e)));
 }
+function download(blob, name) { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); return a; }
 function exportVrm() {
-  try { const blob = new Blob([buildVrm(state)], { type: 'model/gltf-binary' }), a = h('a', { href: URL.createObjectURL(blob), download: (state.meta.name.trim().replace(/[\\/:*?"<>|]/g, '_') || 'avatar') + '.vrm' }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); notice(''); $('#ready').textContent = `${a.download}（${(blob.size / 1048576).toFixed(2)} MB）を書き出しました`; } catch (e) { fail(e); }
+  try { const blob = new Blob([buildVrm(state)], { type: 'model/gltf-binary' }), a = download(blob, (state.meta.name.trim().replace(/[\\/:*?"<>|]/g, '_') || 'avatar') + '.vrm'); notice(''); $('#ready').textContent = `${a.download}（${(blob.size / 1048576).toFixed(2)} MB）を書き出しました`; } catch (e) { fail(e); }
 }
 
 // ---- パネル
@@ -76,7 +85,8 @@ const panels = {
     for (const m of j.meshes) for (const x of m.primitives) { if (!seen.has(x.attributes.POSITION)) { seen.add(x.attributes.POSITION); v += j.accessors[x.attributes.POSITION].count; } t += (x.indices !== undefined ? j.accessors[x.indices].count : j.accessors[x.attributes.POSITION].count) / 3; }
     const row = (a, b) => [h('dt', {}, a), h('dd', {}, b)], n = x => Math.round(x).toLocaleString();
     return [h('h2', {}, '読み込んだモデル'), h('dl', {}, row('ファイル', state.name), row('形式', state.info.format), row('頂点 / 三角形', `${n(v)} / ${n(t)}`), row('割り当て済みボーン', `${Object.keys(state.map).length} 本`), row('モーフ', `${listMorphs(j).length} 個`), p.headY !== null && row('頭ボーンの高さ', `${p.headY.toFixed(2)} m`)),
-      h('h2', {}, '初期姿勢'), h('p', {}, `Tポーズからのずれは最大 ${max.toFixed(1)}° です。`, max > 15 ? '補正をおすすめします。' : 'そのまま使えます。'), h('p', { className: 'sub' }, '補正すると正面を+Zに向け、腕と脚をまっすぐに直します。'), h('button', { onclick: async () => { toTPose(state.doc.json, state.map); await refresh(true); renderPanel(); } }, '姿勢を補正')];
+      h('h2', {}, '初期姿勢'), h('p', {}, `Tポーズからのずれは最大 ${max.toFixed(1)}° です。`, max > 15 ? '補正をおすすめします。' : 'そのまま使えます。'), h('p', { className: 'sub' }, '補正すると正面を+Zに向け、腕と脚をまっすぐに直します。'), h('button', { onclick: async () => { toTPose(state.doc.json, state.map); state.tpose = true; await refresh(true); renderPanel(); } }, '姿勢を補正'),
+      state.info.format !== 'VRM 1.0' && [h('h2', {}, '設定ファイル'), h('p', {}, state.settings ? `${state.settings} を適用しています。` : '編集した内容を保存して、次に読み込むときに使えます。'), h('p', { className: 'sub' }, `${settingsName(state.name)} をモデルと同じフォルダに置き、「フォルダを開く」で読み込むと自動で適用します。なければ vssemble.json を使います。`), h('button', { onclick: () => download(new Blob([JSON.stringify(saveSettings(state), null, 2)], { type: 'application/json' }), settingsName(state.name)) }, '設定を保存')]];
   },
   bones() {
     const nodes = state.doc.json.nodes.map((n, i) => [String(i), n.name ?? `node_${i}`]).filter(([i]) => state.doc.json.nodes[i].mesh === undefined);

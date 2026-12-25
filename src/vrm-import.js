@@ -4,7 +4,7 @@ import { PRESETS, newExpression } from './expressions.js';
 import { kindOf } from './springs.js';
 import { defaultMeta, defaultLookAt } from './vrm.js';
 
-const ENUMS = { avatarPermission: ['onlyAuthor', 'onlySeparatelyLicensedPerson', 'everyone'], commercialUsage: ['personalNonProfit', 'personalProfit', 'corporation'], creditNotation: ['required', 'unnecessary'], modification: ['prohibited', 'allowModification', 'allowModificationRedistribution'] };
+export const ENUMS = { avatarPermission: ['onlyAuthor', 'onlySeparatelyLicensedPerson', 'everyone'], commercialUsage: ['personalNonProfit', 'personalProfit', 'corporation'], creditNotation: ['required', 'unnecessary'], modification: ['prohibited', 'allowModification', 'allowModificationRedistribution'] };
 const num = (v, d) => Number.isFinite(v) ? v : d, vec = (v, d) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite) ? v : d, list = v => Array.isArray(v) ? v : [];
 
 export const isVrm1 = json => /^1\.0/.test(json.extensions?.VRMC_vrm?.specVersion ?? '');
