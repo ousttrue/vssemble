@@ -29,7 +29,7 @@ test('VRMC_springBone を仕様どおりに書き出す', async () => {
   assert.deepEqual(s.doc.json, before); assert.ok(json.extensionsUsed.includes('VRMC_springBone')); assert.equal(sb.specVersion, '1.0'); assert.equal(sb.springs.length, 2);
   const parent = new Map(json.nodes.flatMap((n, i) => (n.children ?? []).map(c => [c, i]))), w = worldMatrices(json), seen = new Set();
   for (const { joints, colliderGroups } of sb.springs) {
-    assert.equal(colliderGroups, undefined); assert.ok(joints.length >= 2); assert.deepEqual(Object.keys(joints.at(-1)), ['node']);
+    assert.deepEqual(colliderGroups.map(i => sb.colliderGroups[i].name), ["頭", "胴", "腕"]); assert.ok(joints.length >= 2); assert.deepEqual(Object.keys(joints.at(-1)), ['node']);
     joints.forEach(({ node }, i) => { assert.ok(!seen.has(node)); seen.add(node); if (!i) return; let a = parent.get(node); while (a !== undefined && a !== joints[i - 1].node) a = parent.get(a); assert.equal(a, joints[i - 1].node); });
     for (const j of joints.slice(0, -1)) assert.deepEqual([j.stiffness, j.gravityPower, j.gravityDir, j.dragForce], [1, .05, [0, -1, 0], .4]);
   }

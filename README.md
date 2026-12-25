@@ -36,6 +36,7 @@ npm test         # テスト（Vite は不要）
 | `src/pose.js` | Tポーズの検査と補正 |
 | `src/expressions.js` | 表情の自動割り当て |
 | `src/springs.js` | 揺れもの（SpringBone）の自動検出と組み立て |
+| `src/colliders.js` | 体の当たり判定の自動生成 |
 | `src/spring-sim.js` | プレビューでの揺れの計算 |
 | `src/vrm.js` | VRM 1.0 の組み立てと書き出し前の検査 |
 | `src/viewer.js` | WebGL2 プレビュー |
@@ -43,7 +44,7 @@ npm test         # テスト（Vite は不要）
 
 ## 未対応
 
-- SpringBone のコライダー、Node Constraint
+- SpringBone の center、Node Constraint
 - 法線マップ、発光、アウトラインなど、基本色以外のFBXマテリアル
 - モーフの法線差分、FBXの中間モーフ、アニメーション
 - ASCII形式のFBX、FBX 7.0 未満、圧縮GLB、VRM 0.x

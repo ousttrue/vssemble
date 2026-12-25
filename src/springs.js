@@ -1,17 +1,18 @@
 // 揺れもの（VRMC_springBone）の自動検出、検査、組み立て
 import { readAccessor } from './glb.js';
 import { parentMap } from './humanoid.js';
+import { buildColliders } from './colliders.js';
 import * as M from './math.js';
 
-// [種類, 表示名, 名前の規則, 初期値]。上から順に判定する（ponytail を「しっぽ」にしないため、髪を先に見る）
+// [種類, 表示名, 名前の規則, 初期値, 当たる体の部位]。上から順に判定する（ponytail を「しっぽ」にしないため、髪を先に見る）
 export const KINDS = [
-  ['skirt', 'スカート', /skirt|スカート/i, { stiffness: 1, gravityPower: 0.1, dragForce: 0.5 }],
-  ['hair', '髪', /hair|ahoge|bangs?|fringe|braid|pony|twin_?tail|髪|アホ毛|おさげ|もみあげ|ツインテ|ポニテ/i, { stiffness: 1, gravityPower: 0.05, dragForce: 0.4 }],
-  ['bust', '胸', /bust|breast|boob|乳|胸/i, { stiffness: 2, gravityPower: 0, dragForce: 0.5 }],
-  ['ear', '耳', /(^|[^A-Za-z])ear|Ear|耳/, { stiffness: 2, gravityPower: 0, dragForce: 0.5 }],
-  ['tail', 'しっぽ', /tail|しっぽ|尻尾/i, { stiffness: 1, gravityPower: 0.05, dragForce: 0.4 }],
-  ['cloth', '布・飾り', /ribbon|cloth|coat|cape|cloak|sleeve|scarf|string|strap|necktie|(^|[^a-z])tie|リボン|袖|マント|紐|ひも|ネクタイ|マフラー/i, { stiffness: 1, gravityPower: 0.1, dragForce: 0.4 }],
-  ['other', 'その他', /(?:)/, { stiffness: 1, gravityPower: 0, dragForce: 0.4 }],
+  ['skirt', 'スカート', /skirt|スカート/i, { stiffness: 1, gravityPower: 0.1, dragForce: 0.5 }, ['legs']],
+  ['hair', '髪', /hair|ahoge|bangs?|fringe|braid|pony|twin_?tail|髪|アホ毛|おさげ|もみあげ|ツインテ|ポニテ/i, { stiffness: 1, gravityPower: 0.05, dragForce: 0.4 }, ['head', 'torso', 'arms']],
+  ['bust', '胸', /bust|breast|boob|乳|胸/i, { stiffness: 2, gravityPower: 0, dragForce: 0.5 }, []],
+  ['ear', '耳', /(^|[^A-Za-z])ear|Ear|耳/, { stiffness: 2, gravityPower: 0, dragForce: 0.5 }, []],
+  ['tail', 'しっぽ', /tail|しっぽ|尻尾/i, { stiffness: 1, gravityPower: 0.05, dragForce: 0.4 }, ['legs']],
+  ['cloth', '布・飾り', /ribbon|cloth|coat|cape|cloak|sleeve|scarf|string|strap|necktie|(^|[^a-z])tie|リボン|袖|マント|紐|ひも|ネクタイ|マフラー/i, { stiffness: 1, gravityPower: 0.1, dragForce: 0.4 }, ['torso', 'legs']],
+  ['other', 'その他', /(?:)/, { stiffness: 1, gravityPower: 0, dragForce: 0.4 }, ['torso', 'legs']],
 ];
 const HELPER = /twist|roll|(^|[^a-z])ik([^a-z]|$)|捩|metacarpal/i; // 補助ボーンは候補にしない
 const TAIL_LENGTH = 0.07; // 末端のボーンも揺らすために足す空ノードまでの距離（VRM 0.x の挙動に合わせた 7cm）
@@ -58,9 +59,9 @@ export function autoSprings(doc, map) {
   }
   let root = map.hips; while (parent[root] >= 0) root = parent[root];
   (function walk(i) { for (const c of kids(i)) info(c).human ? walk(c) : start(c, []); })(root);
-  return KINDS.flatMap(([kind, label, , params]) => {
+  return KINDS.flatMap(([kind, label, , params, hits]) => {
     const list = chains.filter(c => c.kind === kind).map(({ nodes, end, on }) => ({ nodes, end, on }));
-    return list.length ? [{ kind, label, on: kind !== 'other', ...params, chains: list }] : [];
+    return list.length ? [{ kind, label, on: kind !== 'other', ...params, hitRadius: 0.02, hits, collide: hits.length > 0, chains: list }] : [];
   });
 }
 
@@ -77,7 +78,8 @@ export function checkSprings(json, map, springs) {
 }
 
 // json.nodes に終点の空ノードを足すことがある。既存ノードの番号は変えない
-export function buildSprings(json, springs, world) {
+export function buildSprings(json, springs, world, colliders, map) {
+  const { groupsOf, ...hit } = buildColliders(springs, colliders, map);
   const parent = parentMap(json), out = [], at = i => M.position(world[i]), far = (a, b) => Math.hypot(...M.sub(at(a), at(b))) > 1e-5;
   for (const { group: g, nodes, end } of activeChains(springs)) {
     if (!nodes.every(i => world[i])) continue; // シーンに含まれないノード
@@ -89,8 +91,8 @@ export function buildSprings(json, springs, world) {
       const i = json.nodes.push({ name: `${json.nodes[last].name ?? 'node'}_end`, translation: M.dir(M.invert(world[last]), d.map(v => v * TAIL_LENGTH)) }) - 1;
       (json.nodes[last].children ??= []).push(i); list.push(i);
     }
-    const { stiffness, gravityPower, dragForce } = g;
-    out.push({ name: json.nodes[nodes[0]].name ?? g.label, joints: list.map((node, i) => i === list.length - 1 ? { node } : { node, stiffness, gravityPower, gravityDir: [0, -1, 0], dragForce }) });
+    const { stiffness, gravityPower, dragForce, hitRadius } = g, groups = groupsOf(g);
+    out.push({ name: json.nodes[nodes[0]].name ?? g.label, joints: list.map((node, i) => i === list.length - 1 ? { node } : { node, hitRadius, stiffness, gravityPower, gravityDir: [0, -1, 0], dragForce }), ...(groups.length && { colliderGroups: groups }) });
   }
-  return out.length ? { specVersion: '1.0', springs: out } : null;
+  return out.length ? { specVersion: '1.0', ...(hit.colliders.length && hit), springs: out } : null;
 }

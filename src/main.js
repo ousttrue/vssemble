@@ -3,6 +3,7 @@ import { check, buildVrm, compose, imageMime } from './vrm.js';
 import { BONES, autoMap } from './humanoid.js';
 import { PRESETS, listMorphs, newExpression, autoExpressions } from './expressions.js';
 import { autoSprings, activeChains } from './springs.js';
+import { autoColliders } from './colliders.js';
 import { toTPose, inspectPose } from './pose.js';
 import { Viewer } from './viewer.js';
 
@@ -12,7 +13,7 @@ function h(tag, attrs = {}, ...kids) {
   for (const [k, v] of Object.entries(attrs)) { if (v === undefined || v === false) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v); }
   e.append(...kids.flat().filter(x => x !== null && x !== undefined && x !== false)); return e;
 }
-let state = null, viewer = null, files = new Map(), tab = 'model', active = null, armDown = 0;
+let state = null, viewer = null, files = new Map(), tab = 'model', active = null, armDown = 0, shapes = true;
 const isModel = n => /\.(fbx|glb|vrm)$/i.test(n), isImage = n => /\.(png|jpe?g)$/i.test(n);
 
 // ---- ファイル受け取り
@@ -79,10 +80,10 @@ const panels = {
   },
   bones() {
     const nodes = state.doc.json.nodes.map((n, i) => [String(i), n.name ?? `node_${i}`]).filter(([i]) => state.doc.json.nodes[i].mesh === undefined);
-    const row = b => { const s = select([['', '（なし）'], ...nodes], String(state.map[b.name] ?? ''), v => { if (v === '') delete state.map[b.name]; else state.map[b.name] = +v; viewer.highlight = v === '' ? -1 : +v; viewer.humanNodes = new Set(Object.values(state.map)); viewer.draw(); s.closest('.bone').classList.toggle('missing', b.required && v === ''); applyArms(); status(); }); s.addEventListener('focus', () => { viewer.highlight = state.map[b.name] ?? -1; viewer.draw(); });
+    const row = b => { const s = select([['', '（なし）'], ...nodes], String(state.map[b.name] ?? ''), v => { if (v === '') delete state.map[b.name]; else state.map[b.name] = +v; refit(); viewer.highlight = v === '' ? -1 : +v; viewer.humanNodes = new Set(Object.values(state.map)); viewer.draw(); s.closest('.bone').classList.toggle('missing', b.required && v === ''); applyArms(); status(); }); s.addEventListener('focus', () => { viewer.highlight = state.map[b.name] ?? -1; viewer.draw(); });
       return h('label', { className: 'bone' + (b.required && state.map[b.name] === undefined ? ' missing' : '') }, h('span', {}, b.label, b.required && h('i', {}, '必須')), s); };
     const g = (t, f, openIt) => h('details', { open: openIt }, h('summary', {}, t), BONES.filter(f).map(row));
-    return [h('div', { className: 'head' }, h('h2', {}, 'ボーンの割り当て'), h('button', { className: 'quiet', onclick: () => { state.map = autoMap(state.doc.json); refresh(); renderPanel(); } }, '自動でやり直す')), h('p', { className: 'sub' }, '項目を選ぶと、該当するボーンがプレビューで赤く表示されます。'),
+    return [h('div', { className: 'head' }, h('h2', {}, 'ボーンの割り当て'), h('button', { className: 'quiet', onclick: () => { state.map = autoMap(state.doc.json); refit(); refresh(); renderPanel(); } }, '自動でやり直す')), h('p', { className: 'sub' }, '項目を選ぶと、該当するボーンがプレビューで赤く表示されます。'),
       g('体幹と頭', b => !/^(left|right)/.test(b.name) || /Eye/.test(b.name), true), g('左半身', b => /^left/.test(b.name) && !b.finger && !/Eye/.test(b.name), true), g('右半身', b => /^right/.test(b.name) && !b.finger && !/Eye/.test(b.name), true), g('左手の指', b => /^left/.test(b.name) && b.finger, false), g('右手の指', b => /^right/.test(b.name) && b.finger, false)];
   },
   expressions() {
@@ -106,13 +107,16 @@ const panels = {
   },
   springs() {
     const name = i => state.doc.json.nodes[i].name ?? `node_${i}`, show = () => { viewer.setSprings(compose(state).json); showSprings(); status(); }, swinging = viewer.swing && !viewer.swing.end;
-    const slider = (g, k, t, max, hint) => { const out = h('output', {}, g[k].toFixed(2)); return h('div', { className: 'slide' }, h('span', {}, t), h('input', { type: 'range', min: 0, max, step: 0.01, value: g[k], 'aria-label': `${g.label}の${t}`, title: hint, oninput: e => { g[k] = +e.target.value; out.textContent = g[k].toFixed(2); }, onchange: show }), out); };
-    return [h('div', { className: 'head' }, h('h2', {}, '揺れもの'), h('button', { className: 'quiet', onclick: () => { state.springs = autoSprings(state.doc, state.map); show(); renderPanel(); } }, '自動でやり直す')),
-      h('p', { className: 'sub' }, state.springs.length ? '揺らすボーンはプレビューにオレンジで表示します。値を変えながら動きを確認できます。体との当たり判定はありません。' : '揺らせるボーンが見つかりませんでした。人型以外のボーンに、髪や服のウェイトが必要です。'),
+    const slider = (g, k, t, max, hint, min = 0) => { const out = h('output', {}, g[k].toFixed(2)); return h('div', { className: 'slide' }, h('span', {}, t), h('input', { type: 'range', min, max, step: 0.01, value: g[k], 'aria-label': `${g.label}の${t}`, title: hint, oninput: e => { g[k] = +e.target.value; out.textContent = g[k].toFixed(2); }, onchange: show }), out); };
+    return [h('div', { className: 'head' }, h('h2', {}, '揺れもの'), h('button', { className: 'quiet', onclick: () => { state.springs = autoSprings(state.doc, state.map); state.colliders = autoColliders(state.doc, state.map, state.springs); show(); renderPanel(); } }, '自動でやり直す')),
+      h('p', { className: 'sub' }, state.springs.length ? '揺らすボーンはプレビューにオレンジで表示します。値を変えながら動きを確認できます。' : '揺らせるボーンが見つかりませんでした。人型以外のボーンに、髪や服のウェイトが必要です。'),
       state.springs.length > 0 && h('button', { 'aria-pressed': String(!!swinging), onclick: () => { if (swinging) viewer.stopSwing(); else { viewer.setSprings(compose(state).json); viewer.startSwing(); } renderPanel(); } }, swinging ? '止める' : '左右に回して揺らす'),
       state.springs.map(g => h('section', { className: 'card' }, toggle(`${g.label}（${g.chains.length} 本）`, g.on, v => { g.on = v; show(); renderPanel(); }),
         g.on && [slider(g, 'stiffness', 'かたさ', 4, '大きいほど元の形に戻ろうとします'), slider(g, 'gravityPower', '重力', 2, '大きいほど下に垂れます'), slider(g, 'dragForce', '減速', 1, '大きいほど早く揺れが収まります'),
-          h('details', {}, h('summary', {}, '揺らすボーンを選ぶ'), g.chains.map(c => toggle(`${name(c.nodes[0])}（${c.nodes.length - c.end} 節）`, c.on, v => { c.on = v; show(); })))]))];
+          g.hits.length > 0 && toggle(`体に当てる（${state.colliders.filter(p => g.hits.includes(p.part)).map(p => p.label).join('・')}）`, g.collide, v => { g.collide = v; show(); renderPanel(); }), g.hits.length > 0 && g.collide && slider(g, 'hitRadius', '厚み', 0.1, '揺れもの側の当たり判定の半径（m）です'),
+          h('details', {}, h('summary', {}, '揺らすボーンを選ぶ'), g.chains.map(c => toggle(`${name(c.nodes[0])}（${c.nodes.length - c.end} 節）`, c.on, v => { c.on = v; show(); })))])),
+      state.springs.some(g => g.hits.length) && state.colliders.length > 0 && h('section', { className: 'card' }, h('h3', {}, '体の当たり判定'), toggle('形をプレビューに表示する', shapes, v => { shapes = v; showSprings(); }),
+        state.colliders.map(p => [toggle(p.label, p.on, v => { p.on = v; show(); renderPanel(); }), p.on && slider(p, 'size', '太さ', 2, '自動で見積もった太さに対する倍率です', 0.3)]).flat())];
   },
   materials() {
     return [h('h2', {}, '素材'), state.materials.map((m, i) => { const has = m.bytes || state.doc.json.materials[i].pbrMetallicRoughness?.baseColorTexture;
@@ -133,11 +137,12 @@ const panels = {
 function renderPanel() {
   if (!state) return; const p = $('#panel'), y = p.scrollTop, same = p.dataset.tab === tab; p.dataset.tab = tab;
   document.querySelectorAll('[data-tab][role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
-  if (tab !== 'expressions') { active = null; viewer.setWeights([]); } if (tab !== 'bones') viewer.highlight = -1; if (tab !== 'springs') viewer.stopSwing();
+  if (tab !== 'expressions') { active = null; viewer.setWeights([]); } if (tab !== 'bones') viewer.highlight = -1; if (tab !== 'springs') viewer.stopSwing(); else if (!same) viewer.setSprings(compose(state).json); // ほかのタブでの変更を反映する
   viewer.skeleton = $('#skeleton').checked || tab === 'bones' || (tab === 'springs' && !(viewer.swing && !viewer.swing.end)); showSprings(); // 揺らしている間は、見た目を確認できるようにボーンを隠す
   p.replaceChildren(...panels[tab]().flat(3).filter(Boolean)); p.scrollTop = same ? y : 0; status();
 }
-function showSprings() { viewer.springNodes = new Set(tab === 'springs' ? activeChains(state.springs).flatMap(c => c.nodes) : []); viewer.draw(); }
+const refit = () => { state.colliders = autoColliders(state.doc, state.map, state.springs, state.colliders); }; // 割り当てが変わったら、当たり判定を付け直す
+function showSprings() { viewer.shapes = tab === 'springs' && shapes; viewer.springNodes = new Set(tab === 'springs' ? activeChains(state.springs).flatMap(c => c.nodes) : []); viewer.draw(); }
 function applyArms() { const a = armDown * Math.PI / 360, m = new Map(); for (const [k, s] of [['leftUpperArm', -1], ['rightUpperArm', 1]]) if (state?.map[k] !== undefined && a) m.set(state.map[k], [0, 0, s * Math.sin(a), Math.cos(a)]); viewer?.setRotations(m); }
 
 // ---- 操作の登録

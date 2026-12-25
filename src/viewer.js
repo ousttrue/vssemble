@@ -25,7 +25,7 @@ export class Viewer {
     this.mesh = prog(VS, FS); this.line = prog(LVS, LFS); this.u = new Proxy({}, { get: (c, k) => c[k] ??= gl.getUniformLocation(this.mesh, k) });
     this.white = this.texture(new Uint8Array([255, 255, 255, 255])); this.lineBuf = gl.createBuffer(); this.lineVao = gl.createVertexArray();
     gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf); for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12); }
-    this.cam = { yaw: 0.35, pitch: 0.06, dist: 3, target: [0, 0.8, 0] }; this.prims = []; this.weights = []; this.rotations = new Map(); this.skeleton = false; this.highlight = -1; this.humanNodes = new Set(); this.springNodes = new Set();
+    this.cam = { yaw: 0.35, pitch: 0.06, dist: 3, target: [0, 0.8, 0] }; this.prims = []; this.weights = []; this.rotations = new Map(); this.skeleton = false; this.highlight = -1; this.humanNodes = new Set(); this.springNodes = new Set(); this.shapes = false;
     this.controls(); new ResizeObserver(() => this.draw()).observe(canvas);
   }
   texture(px) { const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, px); return t; }
@@ -80,9 +80,10 @@ export class Viewer {
   cancelSwing() { this.swing = null; this.update(); this.draw(); }
   update() { if (this.json) { this.pose(0); this.upload(); } }
   pose(dt) {
-    const j = this.json, w = this.world = [], { sim, yaw = 0 } = this.swing ?? {};
-    const walk = (i, p) => { let m = M.mul(p, M.nodeMatrix(j.nodes[i])); const q = this.rotations.get(i); if (q) { const c = M.position(m); m = M.mulAll(M.translation(c), M.qmat(q), M.translation(c.map(v => -v)), m); } if (sim) m = sim.apply(i, m, dt); w[i] = m; j.nodes[i].children?.forEach(c => walk(c, m)); };
-    j.scenes[j.scene ?? 0].nodes.forEach(i => walk(i, M.qmat([0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)])));
+    const j = this.json, { sim, yaw = 0 } = this.swing ?? {}, root = M.qmat([0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)]);
+    const walk = (i, p, w, sim) => { let m = M.mul(p, M.nodeMatrix(j.nodes[i])); const q = this.rotations.get(i); if (q) { const c = M.position(m); m = M.mulAll(M.translation(c), M.qmat(q), M.translation(c.map(v => -v)), m); } if (sim) m = sim.apply(i, m, dt); w[i] = m; j.nodes[i].children?.forEach(c => walk(c, m, w, sim)); }, all = sim => { const w = []; j.scenes[j.scene ?? 0].nodes.forEach(i => walk(i, root, w, sim)); return w; };
+    if (dt && sim?.colliders.length) sim.place(all());
+    this.world = all(sim);
   }
   upload() {
     const gl = this.gl, w = this.world;
@@ -109,6 +110,18 @@ export class Viewer {
     c.addEventListener('wheel', e => { e.preventDefault(); this.cam.dist = Math.max(0.05, Math.min(100, this.cam.dist * Math.exp(e.deltaY * 0.001))); this.draw(); }, { passive: false });
     c.addEventListener('keydown', e => { const k = { ArrowLeft: ['yaw', -0.1], ArrowRight: ['yaw', 0.1], ArrowUp: ['pitch', 0.1], ArrowDown: ['pitch', -0.1] }[e.key]; if (k) { this.cam[k[0]] += k[1]; e.preventDefault(); this.draw(); } });
   }
+  // 当たり判定の輪郭
+  shapeLines() {
+    const L = [], c = [0.85, 0.2, 0.55], N = 24, line = (a, b) => L.push(...a, ...c, ...b, ...c);
+    for (const { node, shape } of this.json.extensions?.VRMC_springBone?.colliders ?? []) {
+      const { offset, tail, radius: r } = shape.capsule ?? shape.sphere, m = this.world[node]; if (!m) continue;
+      const a = M.point(m, offset), b = tail ? M.point(m, tail) : a, w = tail ? M.norm(M.sub(b, a)) : [0, 1, 0], u = M.norm(M.cross(w, Math.abs(w[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1])), v = M.cross(w, u);
+      const ring = (o, x, y, from, to) => { let q; for (let i = 0; i <= N; i++) { const t = from + (to - from) * i / N, p = o.map((s, k) => s + r * (x[k] * Math.cos(t) + y[k] * Math.sin(t))); if (q) line(q, p); q = p; } };
+      for (const o of tail ? [a, b] : [a]) ring(o, u, v, 0, Math.PI * 2);
+      for (const x of [u, v]) { ring(b, x, w, 0, Math.PI); ring(a, x, w, Math.PI, Math.PI * 2); if (tail) for (const s of [r, -r]) line(a.map((p, k) => p + x[k] * s), b.map((p, k) => p + x[k] * s)); }
+    }
+    return L;
+  }
   draw() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.render(); }); }
   render() {
     const gl = this.gl, c = this.canvas, r = Math.min(devicePixelRatio || 1, 2), W = Math.round(c.clientWidth * r), H = Math.round(c.clientHeight * r); if (!W || !H) return; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
@@ -124,8 +137,8 @@ export class Viewer {
       blend ? gl.enable(gl.BLEND) : gl.disable(gl.BLEND); gl.depthMask(!blend); m.doubleSided ? gl.disable(gl.CULL_FACE) : gl.enable(gl.CULL_FACE); gl.bindVertexArray(p.vao); gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, 0);
     }
     gl.depthMask(true); gl.disable(gl.BLEND);
-    if (this.skeleton || this.highlight >= 0) {
-      const L = [], P = [], add = (a, i, c) => a.push(...M.position(this.world[i]), ...c), on = new Set([...this.humanNodes]);
+    if (this.skeleton || this.highlight >= 0 || this.shapes) {
+      const L = this.shapes ? this.shapeLines() : [], P = [], add = (a, i, c) => a.push(...M.position(this.world[i]), ...c), on = new Set([...this.humanNodes]);
       if (this.skeleton) this.json.nodes.forEach((x, i) => { if (!this.world[i] || x.mesh !== undefined) return; const c = this.springNodes.has(i) ? [0.95, 0.55, 0.1] : on.has(i) ? [0.05, 0.5, 0.52] : [0.62, 0.62, 0.66]; x.children?.forEach(k => { if (this.json.nodes[k].mesh === undefined) { add(L, i, c); add(L, k, c); } }); add(P, i, c); });
       const h = this.highlight; if (h >= 0 && this.world[h]) { const c = [0.93, 0.3, 0.12]; this.json.nodes[h].children?.forEach(k => { add(L, h, c); add(L, k, c); }); P.push(...M.position(this.world[h]), ...c); }
       gl.useProgram(this.line); gl.disable(gl.DEPTH_TEST); gl.uniformMatrix4fv(gl.getUniformLocation(this.line, 'VP'), false, VP); gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);

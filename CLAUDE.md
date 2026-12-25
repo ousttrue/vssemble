@@ -39,7 +39,7 @@ Python のサーバーは使わない。
 ファイル → project.js (openModel) → 編集状態 state → vrm.js (compose) → viewer.js / writeGlb
               ├ fbx.js → fbx-to-gltf.js
               ├ glb.js
-              └ humanoid.js / expressions.js / springs.js（自動割り当て）
+              └ humanoid.js / expressions.js / springs.js / colliders.js（自動割り当て）
 ```
 
 - 中間形式は glTF の `{ json, bin }`。FBX も GLB も、読み込み後は同じ経路を通る。
@@ -58,6 +58,7 @@ Python のサーバーは使わない。
 - モーフは sparse accessor で格納し、indices は昇順にする。
 - VRM 1.0 の親指は Metacarpal / Proximal / Distal。ほかの指の Proximal / Intermediate / Distal と異なる。
 - SpringBone の joints は祖先 → 子孫の順で、同じノードを複数の spring に入れない。最後の joint は終点で揺れないため、ウェイトのある末端には `compose` で空ノードを足す（既存ノードの番号は変えない）。
+- コライダーの半径はワールド空間のメートル、offset / tail はノードのローカル座標。人型の割り当てを変えたら `refit()` で付け直す。
 - MToon には `KHR_materials_unlit` も併記する。種類の判定では MToon を先に見る。
 - ライセンス項目の初期値は最も厳しい設定にする。
 - `index.html` の CSP を緩めない。モデルを外部へ送信する処理を入れない。開発時の緩和は `vite.config.js` で行う。
@@ -76,4 +77,4 @@ Python のサーバーは使わない。
 
 ## 未対応
 
-SpringBone のコライダー（次の予定）と center、Node Constraint、アウトライン、発光、法線マップ、モーフの法線差分、ASCII FBX、圧縮 GLB、VRM 0.x。
+SpringBone の center、Node Constraint、アウトライン、発光、法線マップ、モーフの法線差分、ASCII FBX、圧縮 GLB、VRM 0.x。

@@ -5,6 +5,7 @@ import { parseGlb } from './glb.js';
 import { autoMap } from './humanoid.js';
 import { autoExpressions } from './expressions.js';
 import { autoSprings } from './springs.js';
+import { autoColliders } from './colliders.js';
 import { defaultMeta, defaultLookAt } from './vrm.js';
 
 export async function openModel(name, buffer) {
@@ -19,10 +20,10 @@ export async function openModel(name, buffer) {
     if (j.extensions?.VRMC_vrm) warnings.push('既存のVRM設定は引き継がれません。このアプリの設定で上書きします');
     if (j.animations?.length) warnings.push('アニメーションは書き出しに含まれません');
   }
-  const map = autoMap(doc.json), meta = defaultMeta(); meta.name = name.replace(/\.[^.]+$/, '');
+  const map = autoMap(doc.json), springs = autoSprings(doc, map), meta = defaultMeta(); meta.name = name.replace(/\.[^.]+$/, '');
   const fbx = /\.fbx$/i.test(name);
   const materials = (doc.json.materials ?? []).map((m, i) => ({ file: textures[i]?.file ?? '', bytes: textures[i]?.bytes ?? null, shading: fbx || m.extensions?.VRMC_materials_mtoon ? 'mtoon' : m.extensions?.KHR_materials_unlit ? 'unlit' : 'mtoon', alphaMode: m.alphaMode ?? 'OPAQUE', doubleSided: m.doubleSided ?? false, shade: 0.8 }));
-  return { name, doc, map, meta, materials, lookAt: defaultLookAt(map), expressions: autoExpressions(doc), springs: autoSprings(doc, map), warnings, info };
+  return { name, doc, map, meta, materials, lookAt: defaultLookAt(map), expressions: autoExpressions(doc), springs, colliders: autoColliders(doc, map, springs), warnings, info };
 }
 export function attachTexture(state, name, bytes) {
   const base = s => s.toLowerCase().normalize('NFC'); let n = 0;
