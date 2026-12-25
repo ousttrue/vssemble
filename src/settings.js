@@ -6,9 +6,10 @@ import { autoColliders } from './colliders.js';
 import { LOOK, slots } from './mtoon.js';
 import { toTPose } from './pose.js';
 import { ENUMS, isVrm1 } from './vrm-import.js';
-import { defaultLookAt, defaultMeta } from './vrm.js';
+import { defaultLookAt, defaultMeta, imageMime } from './vrm.js';
 
 export const SETTINGS_EXT = '.vssemble.json', SHARED = 'vssemble.json';
+export const CAPTURED = 'プレビューから撮影';
 const VERSION = 1, OVERRIDES = ['overrideBlink', 'overrideLookAt', 'overrideMouth'], SPRING = { stiffness: 100, gravityPower: 100, dragForce: 1, hitRadius: 10 };
 const key = s => s.toLowerCase().normalize('NFC');
 export const settingsName = model => model.replace(/\.[^.]+$/, '') + SETTINGS_EXT;
@@ -30,11 +31,15 @@ function namer(names) {
 const nodeNames = json => namer(json.nodes.map((n, i) => n.name ?? `node_${i}`)), materialNames = json => namer(json.materials?.map((m, i) => m.name ?? `material_${i}`) ?? []);
 function morphNames(json) { const list = listMorphs(json), node = nodeNames(json), names = namer(list.map(m => `${node.key(m.node)}/${m.name}`)); return { key: b => names.key(list.findIndex(m => m.node === b.node && m.index === b.index)), find: k => list[names.index(k)] }; }
 
+// 撮影したサムネイルは元のファイルがないので、画像そのものを data URL で記録する
+const toDataUrl = b => { let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return `data:${imageMime(b)};base64,${btoa(s)}`; };
+function fromDataUrl(s) { try { const b = Uint8Array.from(atob(s.slice(s.indexOf(',') + 1)), c => c.charCodeAt(0)); return imageMime(b) ? b : null; } catch { return null; } }
+
 export function saveSettings(state) {
   const { json } = state.doc, node = nodeNames(json), morph = morphNames(json), mat = materialNames(json), auto = autoMap(json);
   const bones = {}; for (const { name } of BONES) if (state.map[name] !== undefined) bones[name] = node.key(state.map[name]); else if (auto[name] !== undefined) bones[name] = null; // null は「割り当てない」
   return {
-    format: 'vssemble', version: VERSION, tpose: !!state.tpose, meta: Object.fromEntries(Object.keys(defaultMeta()).map(k => [k, state.meta[k]])), bones, lookAt: { type: state.lookAt.type, horizontal: state.lookAt.horizontal, vertical: state.lookAt.vertical },
+    format: 'vssemble', version: VERSION, tpose: !!state.tpose, meta: Object.fromEntries(Object.keys(defaultMeta()).map(k => [k, state.meta[k]])), ...(state.thumbnail.file && { thumbnail: state.thumbnail.captured ? toDataUrl(state.thumbnail.bytes) : state.thumbnail.file }), bones, lookAt: { type: state.lookAt.type, horizontal: state.lookAt.horizontal, vertical: state.lookAt.vertical },
     expressions: Object.fromEntries(Object.entries(state.expressions).map(([k, e]) => [k, { ...(e.custom && { custom: true }), morphs: e.binds.map(b => ({ morph: morph.key(b), weight: b.weight })), isBinary: e.isBinary, ...Object.fromEntries(OVERRIDES.map(o => [o, e[o]])) }])),
     springs: Object.fromEntries(state.springs.map(g => [g.kind, { on: g.on, ...Object.fromEntries(Object.keys(SPRING).map(k => [k, g[k]])), collide: g.collide, off: g.chains.filter(c => !c.on).map(c => node.key(c.nodes[0])) }])),
     colliders: Object.fromEntries(state.colliders.map(({ part, on, size }) => [part, { on, size }])),
@@ -66,6 +71,8 @@ export function applySettings(state, s) {
   }
   if (s.tpose === true) { toTPose(json, state.map); state.tpose = true; }
   for (const k of Object.keys(defaultMeta())) take(state.meta, obj(s.meta), k, k in ENUMS ? oneOf(...ENUMS[k]) : typeof defaultMeta()[k] === 'boolean' ? bool : text, 'meta');
+  if (text(s.thumbnail) && s.thumbnail.startsWith('data:')) { const bytes = fromDataUrl(s.thumbnail); if (bytes) state.thumbnail = { file: CAPTURED, bytes, captured: true }; else invalid.push('thumbnail'); }
+  else if (text(s.thumbnail) && s.thumbnail) { if (state.thumbnail.captured || key(s.thumbnail) !== key(state.thumbnail.file)) state.thumbnail = { file: s.thumbnail, bytes: null }; } else if (s.thumbnail !== undefined) invalid.push('thumbnail');
   take(state.lookAt, obj(s.lookAt), 'type', oneOf('bone', 'expression'), 'lookAt'); for (const k of ['horizontal', 'vertical']) take(state.lookAt, obj(s.lookAt), k, within(0, 90), 'lookAt');
 
   for (const [k, v] of entries(s.expressions)) {

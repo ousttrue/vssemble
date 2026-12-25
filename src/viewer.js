@@ -135,9 +135,15 @@ export class Viewer {
     }
     return L;
   }
+  // 今の視点を正方形で撮る。ボーンや当たり判定は写さない
+  async capture(size, background) {
+    const { skeleton, highlight, shapes } = this, o = new OffscreenCanvas(size, size), x = o.getContext('2d'); Object.assign(this, { shot: size, skeleton: false, highlight: -1, shapes: false });
+    try { this.render(); x.fillStyle = background; x.fillRect(0, 0, size, size); x.drawImage(this.canvas, 0, 0); } finally { Object.assign(this, { shot: undefined, skeleton, highlight, shapes }); this.render(); }
+    return new Uint8Array(await (await o.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  }
   draw() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.render(); }); }
   render() {
-    const gl = this.gl, c = this.canvas, r = Math.min(devicePixelRatio || 1, 2), W = Math.round(c.clientWidth * r), H = Math.round(c.clientHeight * r); if (!W || !H) return; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    const gl = this.gl, c = this.canvas, r = Math.min(devicePixelRatio || 1, 2), W = this.shot ?? Math.round(c.clientWidth * r), H = this.shot ?? Math.round(c.clientHeight * r); if (!W || !H) return; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
     gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); if (!this.json) return;
     const { yaw, pitch, dist, target } = this.cam, f = 1 / Math.tan(0.28), n = dist / 50, z = dist * 20, proj = [f * H / W,0,0,0, 0,f,0,0, 0,0,(z+n)/(n-z),-1, 0,0,2*z*n/(n-z),0];
     const eye = [target[0] + dist * Math.sin(yaw) * Math.cos(pitch), target[1] + dist * Math.sin(pitch), target[2] + dist * Math.cos(yaw) * Math.cos(pitch)];

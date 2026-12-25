@@ -28,6 +28,7 @@ export function check(state) {
   const bad = Object.values(p.angles).filter(a => a > 15); if (bad.length) warnings.push(`腕や脚がTポーズから最大 ${Math.round(Math.max(...bad))}° ずれています。「姿勢を補正」で直せます`);
   if (p.headY !== null && p.footY !== null) { const h = p.headY - p.footY; if (h < 0.2 || h > 4) warnings.push(`足から頭までが ${h.toFixed(2)} m です。単位が正しいか確認してください`); }
   state.materials.forEach((mat, i) => { for (const m of mat.shading === 'unlit' ? [mat] : slots(mat)) if (m.file && !m.bytes) warnings.push(`テクスチャ「${m.file}」が未読み込みです（${doc.json.materials[i].name}）`); });
+  if (state.thumbnail?.file && !state.thumbnail.bytes) warnings.push(`サムネイル「${state.thumbnail.file}」が未読み込みです`);
   if (doc.json.nodes.some(n => n.scale?.some(v => Math.abs(v - 1) > 1e-3))) warnings.push('スケールの付いたノードがあります。アプリによって揺れや視線がずれることがあります');
   if (!Object.values(state.expressions).some(e => e.binds.length || e.extra)) warnings.push('表情が1つも割り当てられていません');
   return { errors, warnings, pose: p };
@@ -38,7 +39,7 @@ export function buildVrm(state) {
   return writeGlb(compose(state));
 }
 // プレビューと書き出しの両方がこの結果を使う
-export function compose({ doc, map, expressions, springs, colliders, meta, lookAt, materials, firstPerson }) {
+export function compose({ doc, map, expressions, springs, colliders, meta, lookAt, materials, firstPerson, thumbnail }) {
   const json = structuredClone(doc.json), w = new BinWriter(json, doc.bin);
   delete json.animations; json.asset.generator = 'vssemble';
   const ext = new Set(json.extensionsUsed ?? []); for (const e of ['VRM', 'VRMC_vrm', 'VRMC_springBone', 'VRMC_materials_mtoon', EXTENDED]) { ext.delete(e); delete json.extensions?.[e]; } // ノードの VRMC_node_constraint などは、そのまま残す
@@ -77,6 +78,12 @@ export function compose({ doc, map, expressions, springs, colliders, meta, lookA
     if (s.maps?.glow.file && !s.maps.glow.bytes && !m.emissiveTexture) delete m.emissiveFactor; // 発光の画像が見つからないまま光らせると、全体が光ってしまう
     if (!Object.keys(m.extensions).length) delete m.extensions;
   });
+  // サムネイル。元の画像がほかで使われていなければ、その場所を置き換える
+  let thumb = meta.thumbnailImage;
+  if (thumbnail?.bytes) {
+    const mimeType = imageMime(thumbnail.bytes); if (!mimeType) throw new Error('サムネイルにはPNGかJPEGを指定してください'); json.images ??= [];
+    if (thumb === undefined || json.textures?.some(t => t.source === thumb)) thumb = json.images.length; json.images[thumb] = { name: 'thumbnail', mimeType, bufferView: w.view(thumbnail.bytes) };
+  }
   // 表情
   const expr = e => ({ ...(e.binds.length && { morphTargetBinds: e.binds.map(b => ({ node: b.node, index: b.index, weight: b.weight })) }), ...e.extra, isBinary: e.isBinary, overrideBlink: e.overrideBlink, overrideLookAt: e.overrideLookAt, overrideMouth: e.overrideMouth });
   const preset = {}, custom = {};
@@ -92,7 +99,7 @@ export function compose({ doc, map, expressions, springs, colliders, meta, lookA
   const flags = {}; for (const k of ['avatarPermission', 'commercialUsage', 'creditNotation', 'modification', 'allowRedistribution', 'allowExcessivelyViolentUsage', 'allowExcessivelySexualUsage', 'allowPoliticalOrReligiousUsage', 'allowAntisocialOrHateUsage']) flags[k] = meta[k];
   json.extensions = { ...json.extensions, VRMC_vrm: {
     specVersion: '1.0',
-    meta: { name: meta.name.trim(), authors: items('authors'), ...text, ...(items('references').length && { references: items('references') }), ...(meta.thumbnailImage !== undefined && { thumbnailImage: meta.thumbnailImage }), licenseUrl: LICENSE_URL, ...flags },
+    meta: { name: meta.name.trim(), authors: items('authors'), ...text, ...(items('references').length && { references: items('references') }), ...(thumb !== undefined && { thumbnailImage: thumb }), licenseUrl: LICENSE_URL, ...flags },
     humanoid: { humanBones: Object.fromEntries(Object.entries(map).map(([k, node]) => [k, { node }])) },
     firstPerson: { meshAnnotations: json.nodes.flatMap((n, node) => n.mesh === undefined ? [] : [{ node, type: firstPerson?.get(node) ?? 'auto' }]) },
     lookAt: { offsetFromHeadBone, type: lookAt.type, ...look('rangeMapHorizontalInner', 'horizontal'), ...look('rangeMapHorizontalOuter', 'horizontal'), ...look('rangeMapVerticalDown', 'vertical'), ...look('rangeMapVerticalUp', 'vertical') },

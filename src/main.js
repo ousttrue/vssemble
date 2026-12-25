@@ -4,7 +4,7 @@ import { BONES, autoMap } from './humanoid.js';
 import { PRESETS, listMorphs, newExpression, autoExpressions } from './expressions.js';
 import { autoSprings, activeChains, setParam } from './springs.js';
 import { autoColliders } from './colliders.js';
-import { saveSettings, parseSettings, applySettings, settingsName, isSettings, pickSettings } from './settings.js';
+import { saveSettings, parseSettings, applySettings, settingsName, isSettings, pickSettings, CAPTURED } from './settings.js';
 import { toHex, fromHex, shareLook, sharesLook, slots } from './mtoon.js';
 import { toTPose, inspectPose } from './pose.js';
 import { Viewer } from './viewer.js';
@@ -51,7 +51,7 @@ async function open(f) {
   } finally { document.body.classList.remove('busy'); }
 }
 async function linkTextures() { let n = 0; // 設定ファイルで指定された画像がなければ、モデルに埋め込まれた画像に戻す
-  for (const m of state.materials.flatMap(slots)) { const f = m.file && !m.bytes && files.get(m.file.toLowerCase().normalize('NFC')); if (f) { const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) continue; n += attachTexture(state, m.file, b); const mats = state.materials.filter(x => x.bytes === b && !x.alphaFixed); if (mats.length) await detectAlpha(mats, b); } }
+  for (const m of [...state.materials.flatMap(slots), state.thumbnail]) { const f = m.file && !m.bytes && files.get(m.file.toLowerCase().normalize('NFC')); if (f) { const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) continue; n += attachTexture(state, m.file, b); const mats = state.materials.filter(x => x.bytes === b && !x.alphaFixed); if (mats.length) await detectAlpha(mats, b); } }
   for (const m of state.materials.flatMap(slots)) { if (!m.bytes && m.embedded) Object.assign(m, m.embedded); delete m.embedded; } return n; }
 async function detectAlpha(mats, bytes) {
   const im = await createImageBitmap(new Blob([bytes], { type: imageMime(bytes) }), { premultiplyAlpha: 'none' }), s = Math.min(1, 1024 / Math.max(im.width, im.height)), c = new OffscreenCanvas(Math.max(1, im.width * s | 0), Math.max(1, im.height * s | 0)), x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(im, 0, 0, c.width, c.height); im.close();
@@ -66,15 +66,21 @@ const fail = e => { console.error(e); notice(e.message || '読み込みに失敗
 function status() {
   if (!state) return; const { errors, warnings } = check(state), all = [...errors.map(t => ['error', t]), ...[...state.warnings, ...warnings].map(t => ['warn', t])];
   $('#issues').replaceChildren(...all.map(([k, t]) => h('li', { className: k }, h('b', {}, k === 'error' ? '要修正' : '確認'), ' ', t))); $('#issues').hidden = !all.length;
-  $('#export').disabled = errors.length > 0; $('#ready').textContent = errors.length ? `書き出すには ${errors.length} 件の修正が必要です` : 'VRM 1.0として書き出せます';
+  $('#save').hidden = isVrm(); $('#save').title = `編集した内容を ${settingsName(state.name)} に保存します`; $('#export').disabled = errors.length > 0; $('#ready').textContent = errors.length ? `書き出すには ${errors.length} 件の修正が必要です` : 'VRM 1.0として書き出せます';
   for (const [k, re] of [['springs', /^揺れもの/], ['bones', /^(?!揺れもの).*(ボーン|左|右|胸|向い)/], ['meta', /入力|URL/]]) document.querySelector(`[data-tab=${k}]`)?.classList.toggle('bad', errors.some(e => re.test(e)));
 }
 function download(blob, name) { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); return a; }
+const isVrm = () => state.info.format.startsWith('VRM');
+function saveJson() { const a = download(new Blob([JSON.stringify(saveSettings(state), null, 2)], { type: 'application/json' }), settingsName(state.name)); $('#ready').textContent = `${a.download} を保存しました`; }
 function exportVrm() {
   try { const blob = new Blob([buildVrm(state)], { type: 'model/gltf-binary' }), a = download(blob, (state.meta.name.trim().replace(/[\\/:*?"<>|]/g, '_') || 'avatar') + '.vrm'); notice(''); $('#ready').textContent = `${a.download}（${(blob.size / 1048576).toFixed(2)} MB）を書き出しました`; } catch (e) { fail(e); }
 }
 
 // ---- パネル
+// slot は画像の枠、has は画像があるか、use は読めることを確かめて使う処理
+const picker = (label, slot, has, use) => h('div', { className: 'field' }, h('span', {}, label), h('span', { className: !has && (slot.file || slot.maps) ? 'missing' : '' }, slot.file ? `${slot.file}${slot.bytes ? '' : '（未読み込み）'}` : has ? 'モデルに内蔵' : 'なし'), h('label', { className: 'button' }, '画像を選ぶ', h('input', { type: 'file', accept: '.png,.jpg,.jpeg', 'aria-label': `${label}の画像を選ぶ`, onchange: async ev => {
+  const f = ev.target.files[0]; if (!f) return; const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) return notice('PNGかJPEGを選んでください。'); try { await use(b); slot.bytes = b; slot.file = f.name; notice(''); await refresh(); renderPanel(); } catch { notice('この画像は読み込めませんでした。'); } } })));
+const decode = async b => (await createImageBitmap(new Blob([b], { type: imageMime(b) }))).close();
 const field = (label, control, hint) => h('label', { className: 'field' }, h('span', {}, label), control, hint && h('small', {}, hint));
 const select = (opts, val, on) => { const s = h('select', { onchange: e => on(e.target.value) }, opts.map(([v, t]) => h('option', { value: v }, t))); s.value = val; return s; };
 const toggle = (label, val, on) => h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: val, onchange: e => on(e.target.checked) }), h('span', {}, label));
@@ -87,7 +93,7 @@ const panels = {
     const row = (a, b) => [h('dt', {}, a), h('dd', {}, b)], n = x => Math.round(x).toLocaleString();
     return [h('h2', {}, '読み込んだモデル'), h('dl', {}, row('ファイル', state.name), row('形式', state.info.format), row('頂点 / 三角形', `${n(v)} / ${n(t)}`), row('割り当て済みボーン', `${Object.keys(state.map).length} 本`), row('モーフ', `${listMorphs(j).length} 個`), p.headY !== null && row('頭ボーンの高さ', `${p.headY.toFixed(2)} m`)),
       h('h2', {}, '初期姿勢'), h('p', {}, `Tポーズからのずれは最大 ${max.toFixed(1)}° です。`, max > 15 ? '補正をおすすめします。' : 'そのまま使えます。'), h('p', { className: 'sub' }, '補正すると正面を+Zに向け、腕と脚をまっすぐに直します。'), h('button', { onclick: async () => { toTPose(state.doc.json, state.map); state.tpose = true; await refresh(true); renderPanel(); } }, '姿勢を補正'),
-      !state.info.format.startsWith('VRM') && [h('h2', {}, '設定ファイル'), h('p', {}, state.settings ? `${state.settings} を適用しています。` : '編集した内容を保存して、次に読み込むときに使えます。'), h('p', { className: 'sub' }, `${settingsName(state.name)} をモデルと同じフォルダに置き、「フォルダを開く」で読み込むと自動で適用します。なければ vssemble.json を使います。`), h('button', { onclick: () => download(new Blob([JSON.stringify(saveSettings(state), null, 2)], { type: 'application/json' }), settingsName(state.name)) }, '設定を保存')]];
+      h('h2', {}, '設定ファイル'), isVrm() ? h('p', { className: 'sub' }, 'VRM は設定を自身の中に持っているので、設定ファイルは使いません。編集した内容は「VRMを書き出す」で残せます。') : [h('p', {}, state.settings ? `${state.settings} を適用しています。` : '下の「設定を保存」で編集した内容を保存すると、次に読み込むときに使えます。'), h('p', { className: 'sub' }, `${settingsName(state.name)} をモデルと同じフォルダに置き、「フォルダを開く」で読み込むと自動で適用します。なければ vssemble.json を使います。`)]];
   },
   bones() {
     const nodes = state.doc.json.nodes.map((n, i) => [String(i), n.name ?? `node_${i}`]).filter(([i]) => state.doc.json.nodes[i].mesh === undefined);
@@ -141,10 +147,6 @@ const panels = {
     const outline = (l, m) => [field('輪郭線', select([['none', 'なし'], ['worldCoordinates', 'あり（長さで指定）'], ['screenCoordinates', 'あり（画面の割合で指定）']], l.outlineMode, v => { l.outlineMode = v; if (v !== 'none') l.outlineWidth ||= 0.002; show(); renderPanel(); })),
       l.outlineMode !== 'none' && [l.outlineMode === 'worldCoordinates' ? slider(l, 'outlineWidth', '太さ(mm)', 10, 0.1, '輪郭線の太さ（ミリメートル）です', 1000) : slider(l, 'outlineWidth', '太さ(%)', 1, 0.01, '画面の高さに対する太さです', 100), color(l, 'outlineColor', '輪郭線の色'), slider(l, 'outlineMix', '色なじみ', 1, 0.05, '大きいほど、輪郭線の色に素材の色と影を掛け合わせます')], share(m, 'outline', '輪郭線')];
     const rim = (l, m) => h('details', {}, h('summary', {}, 'リムライト'), color(l, 'rimColor', '縁の光の色'), slider(l, 'rimPower', '細さ', 20, 0.1, '大きいほど縁だけが光ります'), slider(l, 'rimLift', '広がり', 1, 0.01, '大きいほど内側まで光ります'), h('p', { className: 'sub' }, '色を黒にすると消えます。'), share(m, 'rim', 'リムライト'));
-    // slot は画像の枠、has は画像があるか、use は読めることを確かめて使う処理
-    const picker = (label, slot, has, use) => h('div', { className: 'field' }, h('span', {}, label), h('span', { className: !has && (slot.file || slot.maps) ? 'missing' : '' }, slot.file ? `${slot.file}${slot.bytes ? '' : '（未読み込み）'}` : has ? 'モデルに内蔵' : 'なし'), h('label', { className: 'button' }, '画像を選ぶ', h('input', { type: 'file', accept: '.png,.jpg,.jpeg', 'aria-label': `${label}の画像を選ぶ`, onchange: async ev => {
-      const f = ev.target.files[0]; if (!f) return; const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) return notice('PNGかJPEGを選んでください。'); try { await use(b); slot.bytes = b; slot.file = f.name; notice(''); await refresh(); renderPanel(); } catch { notice('この画像は読み込めませんでした。'); } } })));
-    const decode = async b => (await createImageBitmap(new Blob([b], { type: imageMime(b) }))).close();
     const glow = (l, m, src) => h('details', {}, h('summary', {}, '発光'), picker('発光の画像', m.maps.glow, m.maps.glow.bytes || src.emissiveTexture, async b => { await decode(b); if (!l.glowColor.some(v => v > 0)) l.glowColor = [1, 1, 1]; }), color(l, 'glowColor', '発光の色'), slider(l, 'glowStrength', '強さ', 5, 0.05, '1 が標準です'), h('p', { className: 'sub' }, '色を黒にすると消えます。発光用の画像がない素材は、全体が同じ色で光ります。'), share(m, 'glow', '発光'));
     return [h('h2', {}, '素材'), state.materials.map((m, i) => { const src = state.doc.json.materials[i], has = m.bytes || src.pbrMetallicRoughness?.baseColorTexture;
       return h('section', { className: 'card' }, h('h3', {}, state.doc.json.materials[i].name ?? `material_${i}`),
@@ -156,7 +158,12 @@ const panels = {
   },
   meta() {
     const m = state.meta, set = k => e => { m[k] = e.target.value; status(); }, input = (k, t, hint, req) => field(t + (req ? '（必須）' : ''), h('input', { value: m[k], oninput: set(k) }), hint), pick = (k, t, o) => field(t, select(o, m[k], v => { m[k] = v; }));
-    return [h('h2', {}, '作品の情報'), input('name', 'アバター名', '', true), input('authors', '作者', '複数いる場合は「、」で区切ります。', true), input('version', 'モデルのバージョン'), input('copyrightInformation', '著作権表示'), input('contactInformation', '連絡先'), input('references', '参照元のURL'), input('thirdPartyLicenses', '第三者ライセンス'),
+    const t = state.thumbnail, old = state.doc.json.images?.[m.thumbnailImage], v = old && state.doc.json.bufferViews[old.bufferView], bytes = t.bytes ?? (v && state.doc.bin.slice(v.byteOffset ?? 0, (v.byteOffset ?? 0) + v.byteLength));
+    const url = bytes ? URL.createObjectURL(new Blob([bytes], { type: imageMime(bytes) ?? '' })) : old?.uri, size = h('small', {}), done = () => { if (bytes) URL.revokeObjectURL(url); };
+    const thumbnail = [h('h2', {}, 'サムネイル'), url && h('div', { className: 'thumb' }, h('img', { src: url, alt: 'サムネイル', onload: e => { const { naturalWidth: a, naturalHeight: b } = e.target; size.textContent = `${a} × ${b}${a === b ? '' : '（正方形の画像をおすすめします）'}`; done(); }, onerror: () => { size.textContent = 'この画像は表示できません'; done(); } }), size),
+      picker('画像', t, !!url, async b => { await decode(b); t.captured = false; }), h('p', { className: 'sub' }, '撮影すると、今のプレビューの中央を正方形に切り取ります。「顔」で寄せてから撮ると便利です。'),
+      h('div', { className: 'actions' }, h('button', { onclick: async () => { try { const b = await viewer.capture(1024, getComputedStyle($('.stage')).backgroundColor); Object.assign(t, { file: CAPTURED, bytes: b, captured: true }); status(); renderPanel(); } catch (e) { fail(e); } } }, 'プレビューから撮影'), (url || t.file) && h('button', { onclick: () => { delete m.thumbnailImage; state.thumbnail = { file: '', bytes: null }; status(); renderPanel(); } }, '外す'))];
+    return [...thumbnail.filter(Boolean), h('h2', {}, '作品の情報'), input('name', 'アバター名', '', true), input('authors', '作者', '複数いる場合は「、」で区切ります。', true), input('version', 'モデルのバージョン'), input('copyrightInformation', '著作権表示'), input('contactInformation', '連絡先'), input('references', '参照元のURL'), input('thirdPartyLicenses', '第三者ライセンス'),
       h('h2', {}, '利用条件'), h('p', { className: 'sub' }, '初期値は最も厳しい設定です。元モデルの規約に合わせて変更してください。'),
       pick('avatarPermission', 'アバターとして使える人', [['onlyAuthor', '作者のみ'], ['onlySeparatelyLicensedPerson', '別途許可された人'], ['everyone', '全員']]), pick('commercialUsage', '商用利用', [['personalNonProfit', '個人の非営利のみ'], ['personalProfit', '個人の営利まで'], ['corporation', '法人も可']]), pick('creditNotation', 'クレジット表記', [['required', '必要'], ['unnecessary', '不要']]), pick('modification', '改変', [['prohibited', '禁止'], ['allowModification', '許可（改変物の再配布は禁止）'], ['allowModificationRedistribution', '許可（改変物の再配布も可）']]),
       [['allowRedistribution', '再配布を許可'], ['allowExcessivelyViolentUsage', '過度な暴力表現を許可'], ['allowExcessivelySexualUsage', '過度な性的表現を許可'], ['allowPoliticalOrReligiousUsage', '政治・宗教目的の利用を許可'], ['allowAntisocialOrHateUsage', '反社会的・憎悪表現を許可']].map(([k, t]) => toggle(t, m[k], v => { m[k] = v; })), input('otherLicenseUrl', 'その他ライセンスのURL')];
@@ -180,4 +187,4 @@ document.addEventListener('drop', async e => { e.preventDefault(); document.body
 const tabs = [...document.querySelectorAll('[role=tab]')]; tabs.forEach((b, i) => { b.addEventListener('click', () => { tab = b.dataset.tab; renderPanel(); }); b.addEventListener('keydown', e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; n.focus(); n.click(); } }); });
 $('#skeleton').addEventListener('change', renderPanel); $('#arms').addEventListener('input', e => { armDown = +e.target.value; applyArms(); });
 $('#fit').addEventListener('click', () => viewer.frame()); $('#face').addEventListener('click', () => { const w = viewer.world[state.map.head]; if (w) viewer.frame([w[12], w[13] + 0.08, w[14]]); });
-$('#export').addEventListener('click', exportVrm);
+$('#export').addEventListener('click', exportVrm); $('#save').addEventListener('click', saveJson);
