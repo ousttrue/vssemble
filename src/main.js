@@ -5,6 +5,7 @@ import { PRESETS, listMorphs, newExpression, autoExpressions } from './expressio
 import { autoSprings, activeChains, setParam } from './springs.js';
 import { autoColliders } from './colliders.js';
 import { saveSettings, parseSettings, applySettings, settingsName, isSettings, pickSettings } from './settings.js';
+import { toHex, fromHex } from './mtoon.js';
 import { toTPose, inspectPose } from './pose.js';
 import { Viewer } from './viewer.js';
 
@@ -129,12 +130,20 @@ const panels = {
         state.colliders.map(p => [toggle(p.label, p.on, v => { p.on = v; show(); renderPanel(); }), p.on && slider(p, 'size', '太さ', 2, '自動で見積もった太さに対する倍率です', 0.3)]).flat())];
   },
   materials() {
+    let raf = 0; const show = () => { raf ||= requestAnimationFrame(() => { raf = 0; viewer.setMaterials(compose(state).json); }); }; // ドラッグ中も追従させる
+    const color = (l, k, t) => field(t, h('input', { type: 'color', value: toHex(l[k]), oninput: e => { l[k] = fromHex(e.target.value); show(); } }));
+    const slider = (l, k, t, max, step, hint, unit = 1, min = 0) => { const v = () => l[k] * unit, text = () => String(+v().toFixed(2)), out = h('output', {}, text()); return h('div', { className: 'slide' }, h('span', {}, t), h('input', { type: 'range', min: Math.min(min, v()), max: Math.max(max, v()), step, value: v(), 'aria-label': t, title: hint, oninput: e => { l[k] = +(e.target.value / unit).toFixed(6); out.textContent = text(); show(); } }), out); };
+    const outline = l => [field('輪郭線', select([['none', 'なし'], ['worldCoordinates', 'あり（長さで指定）'], ['screenCoordinates', 'あり（画面の割合で指定）']], l.outlineMode, v => { l.outlineMode = v; if (v !== 'none') l.outlineWidth ||= 0.002; show(); renderPanel(); })),
+      l.outlineMode !== 'none' && [l.outlineMode === 'worldCoordinates' ? slider(l, 'outlineWidth', '太さ(mm)', 10, 0.1, '輪郭線の太さ（ミリメートル）です', 1000) : slider(l, 'outlineWidth', '太さ(%)', 1, 0.01, '画面の高さに対する太さです', 100), color(l, 'outlineColor', '輪郭線の色'), slider(l, 'outlineMix', '色なじみ', 1, 0.05, '大きいほど、輪郭線の色に素材の色と影を掛け合わせます')]];
+    const rim = l => h('details', {}, h('summary', {}, 'リムライト'), color(l, 'rimColor', '縁の光の色'), slider(l, 'rimPower', '細さ', 20, 0.1, '大きいほど縁だけが光ります'), slider(l, 'rimLift', '広がり', 1, 0.01, '大きいほど内側まで光ります'), h('p', { className: 'sub' }, '色を黒にすると消えます。'));
+    const glow = l => h('details', {}, h('summary', {}, '発光'), color(l, 'glowColor', '発光の色'), slider(l, 'glowStrength', '強さ', 5, 0.05, '1 が標準です'), h('p', { className: 'sub' }, '色を黒にすると消えます。発光用の画像がない素材は、全体が同じ色で光ります。'));
     return [h('h2', {}, '素材'), state.materials.map((m, i) => { const has = m.bytes || state.doc.json.materials[i].pbrMetallicRoughness?.baseColorTexture;
       return h('section', { className: 'card' }, h('h3', {}, state.doc.json.materials[i].name ?? `material_${i}`),
         h('div', { className: 'field' }, h('span', {}, 'テクスチャ'), h('span', { className: has ? '' : 'missing' }, m.file ? `${m.file}${m.bytes ? '' : '（未読み込み）'}` : has ? 'モデルに内蔵' : 'なし'), h('label', { className: 'button' }, '画像を選ぶ', h('input', { type: 'file', accept: '.png,.jpg,.jpeg', onchange: async ev => { const f = ev.target.files[0]; if (!f) return; const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) return notice('PNGかJPEGを選んでください。'); try { await detectAlpha([m], b); m.bytes = b; m.file = f.name; notice(''); await refresh(); renderPanel(); } catch { notice('この画像は読み込めませんでした。'); } } }))),
         field('見た目', select([['mtoon', 'トゥーン（MToon）'], ['unlit', '陰影なし（Unlit）'], ['pbr', '写実的（PBR）']], m.shading, v => { m.shading = v; refresh(); renderPanel(); })),
         m.shading === 'mtoon' && field('影の明るさ', h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: m.shade, onchange: ev => { m.shade = +ev.target.value; refresh(); } })),
-        field('透明', select([['OPAQUE', '不透明'], ['MASK', '切り抜き'], ['BLEND', '半透明']], m.alphaMode, v => { m.alphaMode = v; refresh(); })), toggle('裏面も表示する', m.doubleSided, v => { m.doubleSided = v; refresh(); })); }), !state.materials.length && h('p', {}, 'マテリアルがありません。')];
+        field('透明', select([['OPAQUE', '不透明'], ['MASK', '切り抜き'], ['BLEND', '半透明']], m.alphaMode, v => { m.alphaMode = v; refresh(); })), toggle('裏面も表示する', m.doubleSided, v => { m.doubleSided = v; refresh(); }),
+        m.shading === 'mtoon' && [outline(m.look), rim(m.look)].flat(2), m.shading !== 'unlit' && glow(m.look)); }), !state.materials.length && h('p', {}, 'マテリアルがありません。')];
   },
   meta() {
     const m = state.meta, set = k => e => { m[k] = e.target.value; status(); }, input = (k, t, hint, req) => field(t + (req ? '（必須）' : ''), h('input', { value: m[k], oninput: set(k) }), hint), pick = (k, t, o) => field(t, select(o, m[k], v => { m[k] = v; }));

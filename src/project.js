@@ -7,6 +7,7 @@ import { autoExpressions } from './expressions.js';
 import { autoSprings } from './springs.js';
 import { autoColliders } from './colliders.js';
 import { importVrm, isVrm1 } from './vrm-import.js';
+import { readLook } from './mtoon.js';
 import { isVrm0, migrateVrm0 } from './vrm0.js';
 import { defaultMeta, defaultLookAt } from './vrm.js';
 
@@ -24,7 +25,7 @@ export async function openModel(name, buffer) {
   }
   const map = autoMap(doc.json), springs = autoSprings(doc, map), meta = defaultMeta(); meta.name = name.replace(/\.[^.]+$/, '');
   const fbx = /\.fbx$/i.test(name);
-  const materials = (doc.json.materials ?? []).map((m, i) => ({ file: textures[i]?.file ?? '', bytes: textures[i]?.bytes ?? null, shading: fbx || m.extensions?.VRMC_materials_mtoon ? 'mtoon' : m.extensions?.KHR_materials_unlit ? 'unlit' : 'mtoon', alphaMode: m.alphaMode ?? 'OPAQUE', doubleSided: m.doubleSided ?? false, shade: 0.8 }));
+  const materials = (doc.json.materials ?? []).map((m, i) => ({ file: textures[i]?.file ?? '', bytes: textures[i]?.bytes ?? null, shading: fbx || m.extensions?.VRMC_materials_mtoon ? 'mtoon' : m.extensions?.KHR_materials_unlit ? 'unlit' : 'mtoon', alphaMode: m.alphaMode ?? 'OPAQUE', doubleSided: m.doubleSided ?? false, shade: 0.8, look: readLook(m) }));
   const state = { name, doc, map, meta, materials, lookAt: defaultLookAt(map), expressions: autoExpressions(doc), springs, colliders: autoColliders(doc, map, springs), firstPerson: new Map(), warnings, info };
   if (isVrm1(doc.json)) importVrm(state);
   return state;

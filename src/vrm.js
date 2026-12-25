@@ -3,6 +3,7 @@ import { BinWriter, writeGlb } from './glb.js';
 import { checkHumanoid } from './humanoid.js';
 import { inspectPose, worldMatrices } from './pose.js';
 import { buildSprings, checkSprings } from './springs.js';
+import { readLook, writeLook } from './mtoon.js';
 import * as M from './math.js';
 
 export const LICENSE_URL = 'https://vrm.dev/licenses/1.0/';
@@ -69,6 +70,7 @@ export function compose({ doc, map, expressions, springs, colliders, meta, lookA
       m.extensions.VRMC_materials_mtoon = { specVersion: '1.0', transparentWithZWrite: false, renderQueueOffsetNumber: 0, shadeColorFactor: base.slice(0, 3).map(v => v * s.shade), ...(tex && { shadeMultiplyTexture: { index: tex.index } }), shadingShiftFactor: -0.05, shadingToonyFactor: 0.95, giEqualizationFactor: 0.9, outlineWidthMode: 'none' };
       ext.add('VRMC_materials_mtoon');
     }
+    if (s.look && s.shading !== 'unlit') writeLook(m, s.look, readLook(doc.json.materials[i]), ext);
     if (!Object.keys(m.extensions).length) delete m.extensions;
   });
   // 表情

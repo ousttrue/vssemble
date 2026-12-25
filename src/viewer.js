@@ -1,17 +1,24 @@
 // 確認用の WebGL2 プレビュー。書き出すデータと同じ glTF を描画する（シェーディングは簡易トゥーン）
 import * as M from './math.js';
 import { readAccessor } from './glb.js';
+import { readLook } from './mtoon.js';
 import { SpringSim, STEP, ease, turnAngle } from './spring-sim.js';
 const VS = `#version 300 es
 precision highp float; precision highp sampler2D;
 layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 uv; layout(location=3) in uvec4 j; layout(location=4) in vec4 w;
-uniform mat4 VP, model; uniform sampler2D bones; uniform bool skinned; uniform vec4 uvst; out vec3 N; out vec2 T;
+uniform mat4 VP, model; uniform sampler2D bones; uniform bool skinned; uniform vec4 uvst, uvW; uniform sampler2D widthTex; uniform int outline; uniform float width, aspect; out vec3 N, P; out vec2 T, U;
 mat4 B(uint i){ int y=int(i); return mat4(texelFetch(bones,ivec2(0,y),0),texelFetch(bones,ivec2(1,y),0),texelFetch(bones,ivec2(2,y),0),texelFetch(bones,ivec2(3,y),0)); }
-void main(){ mat4 m = skinned ? B(j.x)*w.x+B(j.y)*w.y+B(j.z)*w.z+B(j.w)*w.w : model; N=mat3(m)*n; T=uv*uvst.zw+uvst.xy; gl_Position=VP*m*vec4(p,1.); }`;
+void main(){ mat4 m = skinned ? B(j.x)*w.x+B(j.y)*w.y+B(j.z)*w.z+B(j.w)*w.w : model; N=mat3(m)*n; T=uv*uvst.zw+uvst.xy; U=uv; vec4 q=m*vec4(p,1.); vec3 d=normalize(N);
+ float w1=outline>0?width*textureLod(widthTex,uv*uvW.zw+uvW.xy,0.).g:0.; if(outline==1) q.xyz+=d*w1; P=q.xyz; gl_Position=VP*q; // 1 はメートル、2 は画面の高さに対する割合
+ if(outline==2){ vec2 e=(mat3(VP)*d).xy*vec2(aspect,1.); gl_Position.xy+=e/max(length(e),1e-5)/vec2(aspect,1.)*2.*w1*gl_Position.w; } }`;
 const FS = `#version 300 es
-precision highp float; in vec3 N; in vec2 T; out vec4 o; uniform sampler2D tex; uniform vec4 base; uniform float shade, cutoff; uniform bool unlit, blend;
-void main(){ vec4 c=texture(tex,T); c*=vec4(pow(base.rgb,vec3(1./2.2)),base.a); if(c.a<cutoff) discard; vec3 n=normalize(gl_FrontFacing?N:-N);
- float l=unlit?1.:smoothstep(-.02,.06,dot(n,normalize(vec3(.35,.7,.8)))); o=vec4(c.rgb*mix(shade,1.,l), blend?c.a:1.); }`;
+precision highp float; precision highp int; in vec3 N, P; in vec2 T, U; out vec4 o; uniform sampler2D tex, glowTex, matcapTex, rimTex; uniform vec4 base, uvE, uvR; uniform vec3 eye, glow, matcap, rim, lineColor; uniform float shade, cutoff, rimPower, rimLift, lineMix; uniform bool unlit, blend; uniform int outline;
+vec3 lin(vec4 c){ return pow(c.rgb,vec3(2.2)); }
+void main(){ vec4 t=texture(tex,T); float a=t.a*base.a; if(a<cutoff) discard; vec3 n=normalize(gl_FrontFacing||outline>0?N:-N);
+ float l=unlit?1.:smoothstep(-.02,.06,dot(n,normalize(vec3(.35,.7,.8)))); vec3 c=lin(t)*base.rgb*mix(shade,1.,l);
+ if(!unlit){ vec3 V=normalize(eye-P), X=normalize(vec3(V.z,0.,-V.x)), Y=cross(V,X); vec3 r=matcap*lin(texture(matcapTex,vec2(dot(X,n),-dot(Y,n))*.495+.5));
+  r+=rim*pow(clamp(1.-dot(n,V)+rimLift,0.,1.),max(rimPower,1e-5)); c+=r*lin(texture(rimTex,U*uvR.zw+uvR.xy))+glow*lin(texture(glowTex,U*uvE.zw+uvE.xy)); }
+ if(outline>0) c=lineColor*mix(vec3(1.),c,lineMix); o=vec4(pow(clamp(c,0.,1.),vec3(1./2.2)), blend?a:1.); }`;
 const LVS = `#version 300 es
 layout(location=0) in vec3 p; layout(location=1) in vec3 c; uniform mat4 VP; out vec3 C; void main(){ C=c; gl_Position=VP*vec4(p,1.); gl_PointSize=7.; }`;
 const LFS = `#version 300 es
@@ -21,7 +28,7 @@ export class Viewer {
   constructor(canvas) {
     this.canvas = canvas; const gl = this.gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
     if (!gl) throw new Error('このブラウザではWebGL2を利用できません');
-    const prog = (v, f) => { const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); gl.attachShader(p, x); } gl.linkProgram(p); return p; };
+    const prog = (v, f) => { const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); gl.attachShader(p, x); } gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p; };
     this.mesh = prog(VS, FS); this.line = prog(LVS, LFS); this.u = new Proxy({}, { get: (c, k) => c[k] ??= gl.getUniformLocation(this.mesh, k) });
     this.white = this.texture(new Uint8Array([255, 255, 255, 255])); this.lineBuf = gl.createBuffer(); this.lineVao = gl.createVertexArray();
     gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf); for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12); }
@@ -50,10 +57,12 @@ export class Viewer {
       if (A.TEXCOORD_0 !== undefined) attr(2, Float32Array.from(readAccessor(doc, A.TEXCOORD_0)), 2);
       const skinned = n.skin !== undefined && A.JOINTS_0 !== undefined; if (skinned) { attr(3, Uint16Array.from(readAccessor(doc, A.JOINTS_0)), 4, true); attr(4, Float32Array.from(readAccessor(doc, A.WEIGHTS_0)), 4); }
       const I = p.indices !== undefined ? Uint32Array.from(readAccessor(doc, p.indices)) : Uint32Array.from({ length: P.length / 3 }, (_, i) => i), ib = gl.createBuffer(); buffers.push(ib); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, I, gl.STATIC_DRAW);
-      this.prims.push({ node, vao, buffers, pb, P, count: I.length, skin: skinned ? n.skin : -1, mat: json.materials?.[p.material] ?? {}, targets: p.targets, cache: new Map(), doc, initial: json.meshes[n.mesh].weights ?? [] });
+      this.prims.push({ node, vao, buffers, pb, P, count: I.length, skin: skinned ? n.skin : -1, mat: json.materials?.[p.material] ?? {}, material: p.material, targets: p.targets, cache: new Map(), doc, initial: json.meshes[n.mesh].weights ?? [] });
     } });
     this.update(); if (frame) this.frame(); this.setWeights(this.weights);
   }
+  // 材質の数値だけが変わったとき、テクスチャを読み直さずに反映する
+  setMaterials(json) { for (const p of this.prims) p.mat = json.materials?.[p.material] ?? {}; this.draw(); }
   setWeights(list) {
     this.weights = list; const gl = this.gl;
     for (const p of this.prims) {
@@ -129,12 +138,17 @@ export class Viewer {
     const { yaw, pitch, dist, target } = this.cam, f = 1 / Math.tan(0.28), n = dist / 50, z = dist * 20, proj = [f * H / W,0,0,0, 0,f,0,0, 0,0,(z+n)/(n-z),-1, 0,0,2*z*n/(n-z),0];
     const eye = [target[0] + dist * Math.sin(yaw) * Math.cos(pitch), target[1] + dist * Math.sin(pitch), target[2] + dist * Math.cos(yaw) * Math.cos(pitch)];
     const rot = M.mul(M.qmat([0, Math.sin(yaw/2), 0, Math.cos(yaw/2)]), M.qmat([-Math.sin(pitch/2), 0, 0, Math.cos(pitch/2)])), VP = M.mul(proj, M.invert(M.mul(M.translation(eye), rot)));
-    gl.useProgram(this.mesh); gl.enable(gl.DEPTH_TEST); gl.uniformMatrix4fv(this.u.VP, false, VP); gl.uniform1i(this.u.tex, 0); gl.uniform1i(this.u.bones, 1); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(this.mesh); gl.enable(gl.DEPTH_TEST); gl.uniformMatrix4fv(this.u.VP, false, VP); gl.uniform1i(this.u.tex, 0); gl.uniform1i(this.u.bones, 1); gl.uniform3fv(this.u.eye, eye); gl.uniform1f(this.u.aspect, W / H); ['glowTex', 'matcapTex', 'rimTex', 'widthTex'].forEach((k, i) => gl.uniform1i(this.u[k], i + 2)); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     for (const p of [...this.prims].sort((a, b) => (a.mat.alphaMode === 'BLEND') - (b.mat.alphaMode === 'BLEND'))) {
       const m = p.mat, pbr = m.pbrMetallicRoughness ?? {}, mt = m.extensions?.VRMC_materials_mtoon, base = pbr.baseColorFactor ?? [1,1,1,1], t = pbr.baseColorTexture, blend = m.alphaMode === 'BLEND';
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, p.skin >= 0 ? this.skins[p.skin].tex : this.white); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t ? this.texs[this.json.textures[t.index].source] ?? this.white : this.white);
-      gl.uniform1i(this.u.skinned, p.skin >= 0); gl.uniformMatrix4fv(this.u.model, false, this.world[p.node] ?? M.ident()); gl.uniform4fv(this.u.base, base); const st = t?.extensions?.KHR_texture_transform; gl.uniform4fv(this.u.uvst, [...st?.offset ?? [0, 0], ...st?.scale ?? [1, 1]]); gl.uniform1f(this.u.shade, mt ? (Math.max(...mt.shadeColorFactor ?? [1, 1, 1]) / Math.max(...base.slice(0, 3), 1e-6)) ** (1/2.2) : 0.75); gl.uniform1i(this.u.unlit, !mt && !!m.extensions?.KHR_materials_unlit); gl.uniform1i(this.u.blend, blend); gl.uniform1f(this.u.cutoff, m.alphaMode === 'MASK' ? m.alphaCutoff ?? 0.5 : -1);
-      blend ? gl.enable(gl.BLEND) : gl.disable(gl.BLEND); gl.depthMask(!blend); m.doubleSided ? gl.disable(gl.CULL_FACE) : gl.enable(gl.CULL_FACE); gl.bindVertexArray(p.vao); gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, 0);
+      const bind = (unit, t, uv) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t ? this.texs[this.json.textures[t.index]?.source] ?? this.white : this.white); const st = t?.extensions?.KHR_texture_transform; if (uv) gl.uniform4fv(this.u[uv], [...st?.offset ?? [0, 0], ...st?.scale ?? [1, 1]]); }, look = readLook(m);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, p.skin >= 0 ? this.skins[p.skin].tex : this.white); bind(0, t, 'uvst'); bind(2, m.emissiveTexture, 'uvE'); bind(3, mt?.matcapTexture); bind(4, mt?.rimMultiplyTexture, 'uvR'); bind(5, mt?.outlineWidthMultiplyTexture, 'uvW');
+      gl.uniform3fv(this.u.glow, look.glowColor.map(v => v * look.glowStrength)); gl.uniform3fv(this.u.matcap, mt?.matcapTexture ? mt.matcapFactor ?? [1, 1, 1] : [0, 0, 0]); gl.uniform3fv(this.u.rim, look.rimColor); gl.uniform1f(this.u.rimPower, look.rimPower); gl.uniform1f(this.u.rimLift, look.rimLift); gl.uniform3fv(this.u.lineColor, look.outlineColor); gl.uniform1f(this.u.lineMix, look.outlineMix); gl.uniform1f(this.u.width, look.outlineWidth);
+      gl.uniform1i(this.u.skinned, p.skin >= 0); gl.uniformMatrix4fv(this.u.model, false, this.world[p.node] ?? M.ident()); gl.uniform4fv(this.u.base, base); gl.uniform1f(this.u.shade, mt ? (Math.max(...mt.shadeColorFactor ?? [1, 1, 1]) / Math.max(...base.slice(0, 3), 1e-6)) : 0.53); gl.uniform1i(this.u.unlit, !mt && !!m.extensions?.KHR_materials_unlit); gl.uniform1i(this.u.blend, blend); gl.uniform1f(this.u.cutoff, m.alphaMode === 'MASK' ? m.alphaCutoff ?? 0.5 : -1);
+      blend ? gl.enable(gl.BLEND) : gl.disable(gl.BLEND); gl.depthMask(!blend || !!mt?.transparentWithZWrite); gl.bindVertexArray(p.vao);
+      const line = look.outlineWidth > 0 ? ['none', 'worldCoordinates', 'screenCoordinates'].indexOf(look.outlineMode) : 0; // 輪郭線は、法線の方向に膨らませた裏面。半透明の面が隠れないよう先に描く
+      if (line) { gl.uniform1i(this.u.outline, line); gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, 0); gl.cullFace(gl.BACK); }
+      gl.uniform1i(this.u.outline, 0); m.doubleSided ? gl.disable(gl.CULL_FACE) : gl.enable(gl.CULL_FACE); gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, 0);
     }
     gl.depthMask(true); gl.disable(gl.BLEND);
     if (this.skeleton || this.highlight >= 0 || this.shapes) {

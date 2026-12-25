@@ -65,6 +65,7 @@ VRM 0.x を開くと、向き、ボーン、表情、視線、揺れもの、素
 | `src/springs.js` | 揺れもの（SpringBone）の自動検出と組み立て |
 | `src/colliders.js` | 体の当たり判定の自動生成 |
 | `src/spring-sim.js` | プレビューでの揺れの計算 |
+| `src/mtoon.js` | 輪郭線、リムライト、発光の値の読み書き |
 | `src/vrm-import.js` | 既存の VRM 1.0 の設定の引き継ぎ |
 | `src/vrm0.js` | VRM 0.x から 1.0 の形への移行 |
 | `src/settings.js` | 設定ファイルの保存と適用 |
@@ -75,6 +76,6 @@ VRM 0.x を開くと、向き、ボーン、表情、視線、揺れもの、素
 ## 未対応
 
 - SpringBone の center、Node Constraint
-- 法線マップ、発光、アウトラインなど、基本色以外のFBXマテリアル
+- 基本色以外のFBXマテリアルの取り込み（法線マップ、発光など）
 - モーフの法線差分、FBXの中間モーフ、アニメーション
 - ASCII形式のFBX、FBX 7.0 未満、圧縮GLB
