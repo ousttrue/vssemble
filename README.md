@@ -6,9 +6,10 @@ FBX / GLB の人型モデルを VRM 1.0 に変換する、静的なWebアプリ�
 
 ## 動かす
 
-Node.js 22.12 以降を使います。Vite は未導入です。採用の確認が済んだら、バージョンを固定して追加します（`npm install -D -E vite@<版>`）。
+Node.js 22.12 以降を使います。
 
 ```sh
+npm ci --ignore-scripts  # 初回だけ
 npm run dev      # 開発サーバー
 npm run build    # docs/ に出力
 npm run preview  # ビルド結果の確認

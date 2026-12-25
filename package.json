@@ -2,11 +2,16 @@
   "name": "vssemble",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.12" },
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test"
+  },
+  "devDependencies": {
+    "vite": "8.3.8"
   }
 }

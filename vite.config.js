@@ -8,7 +8,10 @@ export const devCsp = {
 export default {
   base: './', // GitHub Pages のサブパス（/リポジトリ名/）でも動くように相対パスにする
   plugins: [devCsp],
-  server: { host: 'localhost' }, // LAN に公開しない
+  server: {
+    host: 'localhost', // LAN に公開しない
+    forwardConsole: false, // モデル由来の文字列を、端末の AI エージェントに渡さない
+  },
   preview: { host: 'localhost' },
-  build: { outDir: 'docs', target: 'es2022', modulePreload: { polyfill: false } },
+  build: { outDir: 'docs', target: 'es2022', modulePreload: { polyfill: false }, cssMinify: false }, // cssMinify: 出所証明のない lightningcss のバイナリを読み込まない
 };
