@@ -2,6 +2,7 @@
 import { BinWriter, writeGlb } from './glb.js';
 import { checkHumanoid } from './humanoid.js';
 import { inspectPose, worldMatrices } from './pose.js';
+import { buildSprings, checkSprings } from './springs.js';
 import * as M from './math.js';
 
 export const LICENSE_URL = 'https://vrm.dev/licenses/1.0/';
@@ -12,9 +13,9 @@ export const defaultLookAt = map => ({ type: map.leftEye !== undefined && map.ri
 const lines = s => String(s ?? '').split(/[\n,、]/).map(v => v.trim()).filter(Boolean);
 export const imageMime = b => b?.[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 ? 'image/png' : b?.[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : null;
 
-// state: { doc, map, expressions, meta, lookAt, materials: [{ shading, alphaMode, doubleSided, shade, bytes }], needsTexture }
+// state: { doc, map, expressions, springs, meta, lookAt, materials: [{ shading, alphaMode, doubleSided, shade, bytes }], needsTexture }
 export function check(state) {
-  const { doc, map, meta } = state, errors = checkHumanoid(doc.json, map), warnings = [];
+  const { doc, map, meta } = state, errors = [...checkHumanoid(doc.json, map), ...checkSprings(doc.json, map, state.springs)], warnings = [];
   if (!meta.name.trim()) errors.push('アバター名を入力してください');
   if (!lines(meta.authors).length) errors.push('作者名を1人以上入力してください');
   if (meta.otherLicenseUrl && !/^https?:\/\//.test(meta.otherLicenseUrl)) errors.push('その他ライセンスURLは http(s):// で始めてください');
@@ -35,7 +36,7 @@ export function buildVrm(state) {
   return writeGlb(compose(state));
 }
 // プレビューと書き出しの両方がこの結果を使う
-export function compose({ doc, map, expressions, meta, lookAt, materials }) {
+export function compose({ doc, map, expressions, springs, meta, lookAt, materials }) {
   const json = structuredClone(doc.json), w = new BinWriter(json, doc.bin);
   delete json.animations; json.asset.generator = 'vssemble';
   const ext = new Set(json.extensionsUsed ?? []); for (const e of [...ext]) if (/^VRMC?_/.test(e) || e === 'VRM') ext.delete(e);
@@ -84,6 +85,8 @@ export function compose({ doc, map, expressions, meta, lookAt, materials }) {
     lookAt: { offsetFromHeadBone, type: lookAt.type, rangeMapHorizontalInner: range(lookAt.horizontal), rangeMapHorizontalOuter: range(lookAt.horizontal), rangeMapVerticalDown: range(lookAt.vertical), rangeMapVerticalUp: range(lookAt.vertical) },
     expressions: { ...(Object.keys(preset).length && { preset }), ...(Object.keys(custom).length && { custom }) },
   } };
+  const springBone = buildSprings(json, springs, wm);
+  if (springBone) { json.extensions.VRMC_springBone = springBone; ext.add('VRMC_springBone'); }
   ext.add('VRMC_vrm'); json.extensionsUsed = [...ext];
   return w.finish();
 }

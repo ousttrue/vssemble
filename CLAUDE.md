@@ -39,14 +39,14 @@ Python のサーバーは使わない。
 ファイル → project.js (openModel) → 編集状態 state → vrm.js (compose) → viewer.js / writeGlb
               ├ fbx.js → fbx-to-gltf.js
               ├ glb.js
-              └ humanoid.js / expressions.js（自動割り当て）
+              └ humanoid.js / expressions.js / springs.js（自動割り当て）
 ```
 
 - 中間形式は glTF の `{ json, bin }`。FBX も GLB も、読み込み後は同じ経路を通る。
 - `state` が編集データの正本。プレビューと書き出しは、どちらも `compose(state)` の結果を使う。ビューア側のデータを編集しない。
 - `compose` は `state.doc` を変更しない。例外的に `pose.js` の姿勢補正だけが `state.doc.json` を直接書き換える。
 - `main.js` で `state` を変えたら、出力の見た目に関わる変更は `refresh()`（`compose` からやり直す）、検査結果だけなら `status()`、パネルの表示項目が変わるなら `renderPanel()` を呼ぶ。
-- 表情の確認（`setWeights`）と腕の上げ下げ（`setRotations`）はプレビュー専用で、書き出しには影響しない。
+- 表情の確認（`setWeights`）、腕の上げ下げ（`setRotations`）、左右に回す揺れの確認（`startSwing`）はプレビュー専用で、書き出しには影響しない。
 - DOM に触れてよいのは `main.js` と `viewer.js` だけ。ほかは Node.js でもそのまま動くように保つ。
 
 ## 守ること
@@ -57,11 +57,12 @@ Python のサーバーは使わない。
 - Tポーズ補正はノードの回転だけを変え、inverseBindMatrix は変えない。
 - モーフは sparse accessor で格納し、indices は昇順にする。
 - VRM 1.0 の親指は Metacarpal / Proximal / Distal。ほかの指の Proximal / Intermediate / Distal と異なる。
+- SpringBone の joints は祖先 → 子孫の順で、同じノードを複数の spring に入れない。最後の joint は終点で揺れないため、ウェイトのある末端には `compose` で空ノードを足す（既存ノードの番号は変えない）。
 - MToon には `KHR_materials_unlit` も併記する。種類の判定では MToon を先に見る。
 - ライセンス項目の初期値は最も厳しい設定にする。
 - `index.html` の CSP を緩めない。モデルを外部へ送信する処理を入れない。開発時の緩和は `vite.config.js` で行う。
 - 壊れた入力は、原因が分かる日本語のエラーで断る。
-- `check` / `checkHumanoid` のエラー文を変えるときは、`main.js` の `status()` の正規表現も確認する。文言でタブの印を決めている。
+- `check` / `checkHumanoid` / `checkSprings` のエラー文を変えるときは、`main.js` の `status()` の正規表現も確認する。文言でタブの印を決めている。
 
 ## 変更したら
 
@@ -75,4 +76,4 @@ Python のサーバーは使わない。
 
 ## 未対応
 
-SpringBone（次の予定）、Node Constraint、アウトライン、発光、法線マップ、モーフの法線差分、ASCII FBX、圧縮 GLB、VRM 0.x。
+SpringBone のコライダー（次の予定）と center、Node Constraint、アウトライン、発光、法線マップ、モーフの法線差分、ASCII FBX、圧縮 GLB、VRM 0.x。

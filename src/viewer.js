@@ -1,6 +1,7 @@
 // 確認用の WebGL2 プレビュー。書き出すデータと同じ glTF を描画する（シェーディングは簡易トゥーン）
 import * as M from './math.js';
 import { readAccessor } from './glb.js';
+import { SpringSim, STEP, ease, turnAngle } from './spring-sim.js';
 const VS = `#version 300 es
 precision highp float; precision highp sampler2D;
 layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 uv; layout(location=3) in uvec4 j; layout(location=4) in vec4 w;
@@ -24,7 +25,7 @@ export class Viewer {
     this.mesh = prog(VS, FS); this.line = prog(LVS, LFS); this.u = new Proxy({}, { get: (c, k) => c[k] ??= gl.getUniformLocation(this.mesh, k) });
     this.white = this.texture(new Uint8Array([255, 255, 255, 255])); this.lineBuf = gl.createBuffer(); this.lineVao = gl.createVertexArray();
     gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf); for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12); }
-    this.cam = { yaw: 0.35, pitch: 0.06, dist: 3, target: [0, 0.8, 0] }; this.prims = []; this.weights = []; this.rotations = new Map(); this.skeleton = false; this.highlight = -1; this.humanNodes = new Set();
+    this.cam = { yaw: 0.35, pitch: 0.06, dist: 3, target: [0, 0.8, 0] }; this.prims = []; this.weights = []; this.rotations = new Map(); this.skeleton = false; this.highlight = -1; this.humanNodes = new Set(); this.springNodes = new Set();
     this.controls(); new ResizeObserver(() => this.draw()).observe(canvas);
   }
   texture(px) { const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, px); return t; }
@@ -40,7 +41,7 @@ export class Viewer {
     for (const p of this.prims) { gl.deleteVertexArray(p.vao); p.buffers.forEach(b => gl.deleteBuffer(b)); } this.texs?.forEach(t => gl.deleteTexture(t)); this.skins?.forEach(s => gl.deleteTexture(s.tex));
     this.texs = images.map(im => { if (!im) return this.texture(new Uint8Array([255, 0, 255, 255])); const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); im.close(); return t; });
     this.skins = (json.skins ?? []).map(s => ({ joints: s.joints, ibm: s.inverseBindMatrices === undefined ? null : readAccessor(doc, s.inverseBindMatrices), tex: gl.createTexture() }));
-    this.json = json; this.prims = [];
+    this.json = json; this.prims = []; if (this.swing) this.swing.sim = new SpringSim(json, this.swing.sim);
     json.nodes.forEach((n, node) => { if (n.mesh === undefined) return; for (const p of json.meshes[n.mesh].primitives) {
       if ((p.mode ?? 4) !== 4) continue;
       const A = p.attributes, P = readAccessor(doc, A.POSITION), vao = gl.createVertexArray(), buffers = []; gl.bindVertexArray(vao);
@@ -64,10 +65,27 @@ export class Viewer {
   }
   // node → モデル空間で追加する回転。書き出しには影響しない
   setRotations(map) { this.rotations = map; this.update(); this.draw(); }
-  update() {
-    if (!this.json) return; const gl = this.gl, j = this.json, w = this.world = [];
-    const walk = (i, p) => { let m = M.mul(p, M.nodeMatrix(j.nodes[i])); const q = this.rotations.get(i); if (q) { const c = M.position(m); m = M.mulAll(M.translation(c), M.qmat(q), M.translation(c.map(v => -v)), m); } w[i] = m; j.nodes[i].children?.forEach(c => walk(c, m)); };
-    j.scenes[j.scene ?? 0].nodes.forEach(i => walk(i, M.ident()));
+  // 揺れの設定だけを差し替える（json は compose の結果。テクスチャは読み直さない）
+  setSprings(json) { this.json = json; if (this.swing) this.swing.sim = new SpringSim(json, this.swing.sim); this.update(); this.draw(); }
+  startSwing() {
+    if (!this.json) return; const s = this.swing = { sim: new SpringSim(this.json), yaw: 0, time: 0, rest: 0, last: 0, end: null };
+    const tick = now => {
+      if (this.swing !== s) return;
+      s.rest += s.last ? Math.min(0.1, (now - s.last) / 1000) : 0; s.last = now; const steps = Math.floor(s.rest / STEP + 1e-6); s.rest -= steps * STEP;
+      for (let i = 0; i < steps; i++) { s.time += STEP; s.yaw = s.end ? s.end.yaw * (1 - ease((s.time - s.end.time) / 0.6)) : turnAngle(s.time); this.pose(STEP); }
+      if (s.end && s.time - s.end.time > 2) this.cancelSwing(); else { if (steps) { this.upload(); this.draw(); } requestAnimationFrame(tick); }
+    }; requestAnimationFrame(tick);
+  }
+  stopSwing() { const s = this.swing; if (s && !s.end) s.end = { time: s.time, yaw: s.yaw }; } // 正面に戻し、揺れが収まってから止める
+  cancelSwing() { this.swing = null; this.update(); this.draw(); }
+  update() { if (this.json) { this.pose(0); this.upload(); } }
+  pose(dt) {
+    const j = this.json, w = this.world = [], { sim, yaw = 0 } = this.swing ?? {};
+    const walk = (i, p) => { let m = M.mul(p, M.nodeMatrix(j.nodes[i])); const q = this.rotations.get(i); if (q) { const c = M.position(m); m = M.mulAll(M.translation(c), M.qmat(q), M.translation(c.map(v => -v)), m); } if (sim) m = sim.apply(i, m, dt); w[i] = m; j.nodes[i].children?.forEach(c => walk(c, m)); };
+    j.scenes[j.scene ?? 0].nodes.forEach(i => walk(i, M.qmat([0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)])));
+  }
+  upload() {
+    const gl = this.gl, w = this.world;
     for (const s of this.skins) { const d = new Float32Array(s.joints.length * 16); s.joints.forEach((n, i) => d.set(M.mul(w[n], s.ibm ? s.ibm.subarray(i * 16, i * 16 + 16) : M.ident()), i * 16)); gl.bindTexture(gl.TEXTURE_2D, s.tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, s.joints.length, 0, gl.RGBA, gl.FLOAT, d); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); }
   }
   frame(face) {
@@ -108,7 +126,7 @@ export class Viewer {
     gl.depthMask(true); gl.disable(gl.BLEND);
     if (this.skeleton || this.highlight >= 0) {
       const L = [], P = [], add = (a, i, c) => a.push(...M.position(this.world[i]), ...c), on = new Set([...this.humanNodes]);
-      if (this.skeleton) this.json.nodes.forEach((x, i) => { if (!this.world[i] || x.mesh !== undefined) return; const c = on.has(i) ? [0.05, 0.5, 0.52] : [0.62, 0.62, 0.66]; x.children?.forEach(k => { if (this.json.nodes[k].mesh === undefined) { add(L, i, c); add(L, k, c); } }); add(P, i, c); });
+      if (this.skeleton) this.json.nodes.forEach((x, i) => { if (!this.world[i] || x.mesh !== undefined) return; const c = this.springNodes.has(i) ? [0.95, 0.55, 0.1] : on.has(i) ? [0.05, 0.5, 0.52] : [0.62, 0.62, 0.66]; x.children?.forEach(k => { if (this.json.nodes[k].mesh === undefined) { add(L, i, c); add(L, k, c); } }); add(P, i, c); });
       const h = this.highlight; if (h >= 0 && this.world[h]) { const c = [0.93, 0.3, 0.12]; this.json.nodes[h].children?.forEach(k => { add(L, h, c); add(L, k, c); }); P.push(...M.position(this.world[h]), ...c); }
       gl.useProgram(this.line); gl.disable(gl.DEPTH_TEST); gl.uniformMatrix4fv(gl.getUniformLocation(this.line, 'VP'), false, VP); gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
       for (const [d, mode] of [[L, gl.LINES], [P, gl.POINTS]]) if (d.length) { gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.DYNAMIC_DRAW); gl.drawArrays(mode, 0, d.length / 6); }

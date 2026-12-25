@@ -2,6 +2,7 @@ import { openModel, attachTexture } from './project.js';
 import { check, buildVrm, compose, imageMime } from './vrm.js';
 import { BONES, autoMap } from './humanoid.js';
 import { PRESETS, listMorphs, newExpression, autoExpressions } from './expressions.js';
+import { autoSprings, activeChains } from './springs.js';
 import { toTPose, inspectPose } from './pose.js';
 import { Viewer } from './viewer.js';
 
@@ -37,7 +38,7 @@ async function open(f) {
   document.body.classList.add('busy');
   try {
     const next = await openModel(f.name, await f.arrayBuffer()); state = next; armDown = 0; active = null; tab = 'model';
-    viewer ??= new Viewer($('#view')); viewer.weights = []; viewer.rotations = new Map(); $('#arms').value = 0;
+    viewer ??= new Viewer($('#view')); viewer.weights = []; viewer.rotations = new Map(); viewer.swing = null; $('#arms').value = 0;
     await linkTextures(); document.body.classList.add('loaded'); await refresh(true); renderPanel();
   } finally { document.body.classList.remove('busy'); }
 }
@@ -56,7 +57,7 @@ function status() {
   if (!state) return; const { errors, warnings } = check(state), all = [...errors.map(t => ['error', t]), ...[...state.warnings, ...warnings].map(t => ['warn', t])];
   $('#issues').replaceChildren(...all.map(([k, t]) => h('li', { className: k }, h('b', {}, k === 'error' ? '要修正' : '確認'), ' ', t))); $('#issues').hidden = !all.length;
   $('#export').disabled = errors.length > 0; $('#ready').textContent = errors.length ? `書き出すには ${errors.length} 件の修正が必要です` : 'VRM 1.0として書き出せます';
-  for (const [k, re] of [['bones', /ボーン|左|右|胸|向い/], ['meta', /入力|URL/]]) document.querySelector(`[data-tab=${k}]`)?.classList.toggle('bad', errors.some(e => re.test(e)));
+  for (const [k, re] of [['springs', /^揺れもの/], ['bones', /^(?!揺れもの).*(ボーン|左|右|胸|向い)/], ['meta', /入力|URL/]]) document.querySelector(`[data-tab=${k}]`)?.classList.toggle('bad', errors.some(e => re.test(e)));
 }
 function exportVrm() {
   try { const blob = new Blob([buildVrm(state)], { type: 'model/gltf-binary' }), a = h('a', { href: URL.createObjectURL(blob), download: (state.meta.name.trim().replace(/[\\/:*?"<>|]/g, '_') || 'avatar') + '.vrm' }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); notice(''); $('#ready').textContent = `${a.download}（${(blob.size / 1048576).toFixed(2)} MB）を書き出しました`; } catch (e) { fail(e); }
@@ -103,6 +104,16 @@ const panels = {
       h('h2', {}, '視線の動かし方'), field('方式', select([['bone', '目のボーンを回す'], ['expression', '視線の表情を使う']], state.lookAt.type, v => { state.lookAt.type = v; renderPanel(); })),
       state.lookAt.type === 'bone' && [['horizontal', '左右の最大角度'], ['vertical', '上下の最大角度']].map(([k, t]) => field(t, h('input', { type: 'number', min: 0, max: 90, value: state.lookAt[k], onchange: ev => { state.lookAt[k] = Math.max(0, Math.min(90, +ev.target.value || 0)); ev.target.value = state.lookAt[k]; } })))];
   },
+  springs() {
+    const name = i => state.doc.json.nodes[i].name ?? `node_${i}`, show = () => { viewer.setSprings(compose(state).json); showSprings(); status(); }, swinging = viewer.swing && !viewer.swing.end;
+    const slider = (g, k, t, max, hint) => { const out = h('output', {}, g[k].toFixed(2)); return h('div', { className: 'slide' }, h('span', {}, t), h('input', { type: 'range', min: 0, max, step: 0.01, value: g[k], 'aria-label': `${g.label}の${t}`, title: hint, oninput: e => { g[k] = +e.target.value; out.textContent = g[k].toFixed(2); }, onchange: show }), out); };
+    return [h('div', { className: 'head' }, h('h2', {}, '揺れもの'), h('button', { className: 'quiet', onclick: () => { state.springs = autoSprings(state.doc, state.map); show(); renderPanel(); } }, '自動でやり直す')),
+      h('p', { className: 'sub' }, state.springs.length ? '揺らすボーンはプレビューにオレンジで表示します。値を変えながら動きを確認できます。体との当たり判定はありません。' : '揺らせるボーンが見つかりませんでした。人型以外のボーンに、髪や服のウェイトが必要です。'),
+      state.springs.length > 0 && h('button', { 'aria-pressed': String(!!swinging), onclick: () => { if (swinging) viewer.stopSwing(); else { viewer.setSprings(compose(state).json); viewer.startSwing(); } renderPanel(); } }, swinging ? '止める' : '左右に回して揺らす'),
+      state.springs.map(g => h('section', { className: 'card' }, toggle(`${g.label}（${g.chains.length} 本）`, g.on, v => { g.on = v; show(); renderPanel(); }),
+        g.on && [slider(g, 'stiffness', 'かたさ', 4, '大きいほど元の形に戻ろうとします'), slider(g, 'gravityPower', '重力', 2, '大きいほど下に垂れます'), slider(g, 'dragForce', '減速', 1, '大きいほど早く揺れが収まります'),
+          h('details', {}, h('summary', {}, '揺らすボーンを選ぶ'), g.chains.map(c => toggle(`${name(c.nodes[0])}（${c.nodes.length - c.end} 節）`, c.on, v => { c.on = v; show(); })))]))];
+  },
   materials() {
     return [h('h2', {}, '素材'), state.materials.map((m, i) => { const has = m.bytes || state.doc.json.materials[i].pbrMetallicRoughness?.baseColorTexture;
       return h('section', { className: 'card' }, h('h3', {}, state.doc.json.materials[i].name ?? `material_${i}`),
@@ -122,9 +133,11 @@ const panels = {
 function renderPanel() {
   if (!state) return; const p = $('#panel'), y = p.scrollTop, same = p.dataset.tab === tab; p.dataset.tab = tab;
   document.querySelectorAll('[data-tab][role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
-  if (tab !== 'expressions') { active = null; viewer.setWeights([]); } if (tab !== 'bones') viewer.highlight = -1; viewer.skeleton = $('#skeleton').checked || tab === 'bones'; viewer.draw();
+  if (tab !== 'expressions') { active = null; viewer.setWeights([]); } if (tab !== 'bones') viewer.highlight = -1; if (tab !== 'springs') viewer.stopSwing();
+  viewer.skeleton = $('#skeleton').checked || tab === 'bones' || (tab === 'springs' && !(viewer.swing && !viewer.swing.end)); showSprings(); // 揺らしている間は、見た目を確認できるようにボーンを隠す
   p.replaceChildren(...panels[tab]().flat(3).filter(Boolean)); p.scrollTop = same ? y : 0; status();
 }
+function showSprings() { viewer.springNodes = new Set(tab === 'springs' ? activeChains(state.springs).flatMap(c => c.nodes) : []); viewer.draw(); }
 function applyArms() { const a = armDown * Math.PI / 360, m = new Map(); for (const [k, s] of [['leftUpperArm', -1], ['rightUpperArm', 1]]) if (state?.map[k] !== undefined && a) m.set(state.map[k], [0, 0, s * Math.sin(a), Math.cos(a)]); viewer?.setRotations(m); }
 
 // ---- 操作の登録
