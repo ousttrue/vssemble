@@ -5,7 +5,7 @@ import { PRESETS, listMorphs, newExpression, autoExpressions } from './expressio
 import { autoSprings, activeChains, setParam } from './springs.js';
 import { autoColliders } from './colliders.js';
 import { saveSettings, parseSettings, applySettings, settingsName, isSettings, pickSettings } from './settings.js';
-import { toHex, fromHex } from './mtoon.js';
+import { toHex, fromHex, shareLook, sharesLook } from './mtoon.js';
 import { toTPose, inspectPose } from './pose.js';
 import { Viewer } from './viewer.js';
 
@@ -133,17 +133,22 @@ const panels = {
     let raf = 0; const show = () => { raf ||= requestAnimationFrame(() => { raf = 0; viewer.setMaterials(compose(state).json); }); }; // ドラッグ中も追従させる
     const color = (l, k, t) => field(t, h('input', { type: 'color', value: toHex(l[k]), oninput: e => { l[k] = fromHex(e.target.value); show(); } }));
     const slider = (l, k, t, max, step, hint, unit = 1, min = 0) => { const v = () => l[k] * unit, text = () => String(+v().toFixed(2)), out = h('output', {}, text()); return h('div', { className: 'slide' }, h('span', {}, t), h('input', { type: 'range', min: Math.min(min, v()), max: Math.max(max, v()), step, value: v(), 'aria-label': t, title: hint, oninput: e => { l[k] = +(e.target.value / unit).toFixed(6); out.textContent = text(); show(); } }), out); };
-    const outline = l => [field('輪郭線', select([['none', 'なし'], ['worldCoordinates', 'あり（長さで指定）'], ['screenCoordinates', 'あり（画面の割合で指定）']], l.outlineMode, v => { l.outlineMode = v; if (v !== 'none') l.outlineWidth ||= 0.002; show(); renderPanel(); })),
-      l.outlineMode !== 'none' && [l.outlineMode === 'worldCoordinates' ? slider(l, 'outlineWidth', '太さ(mm)', 10, 0.1, '輪郭線の太さ（ミリメートル）です', 1000) : slider(l, 'outlineWidth', '太さ(%)', 1, 0.01, '画面の高さに対する太さです', 100), color(l, 'outlineColor', '輪郭線の色'), slider(l, 'outlineMix', '色なじみ', 1, 0.05, '大きいほど、輪郭線の色に素材の色と影を掛け合わせます')]];
-    const rim = l => h('details', {}, h('summary', {}, 'リムライト'), color(l, 'rimColor', '縁の光の色'), slider(l, 'rimPower', '細さ', 20, 0.1, '大きいほど縁だけが光ります'), slider(l, 'rimLift', '広がり', 1, 0.01, '大きいほど内側まで光ります'), h('p', { className: 'sub' }, '色を黒にすると消えます。'));
-    const glow = l => h('details', {}, h('summary', {}, '発光'), color(l, 'glowColor', '発光の色'), slider(l, 'glowStrength', '強さ', 5, 0.05, '1 が標準です'), h('p', { className: 'sub' }, '色を黒にすると消えます。発光用の画像がない素材は、全体が同じ色で光ります。'));
+    const share = (m, group, name) => sharesLook(state.materials, m, group).length > 0 && h('button', { 'data-share': group, 'aria-label': `この${name}をすべての素材に使う`, onclick: e => {
+      const p = $('#panel'), card = e.target.closest('.card'), at = [...p.querySelectorAll('.card')].indexOf(card), top = e.target.getBoundingClientRect().top, open = [...p.querySelectorAll('details')].map(d => d.open), n = shareLook(state.materials, m, group);
+      show(); renderPanel(); notice(`この${name}を、ほかの ${n} 個の素材にも使いました`);
+      p.querySelectorAll('details').forEach((d, i) => { d.open = open[i]; }); const b = p.querySelectorAll('.card')[at].querySelector(`[data-share=${group}]`); p.scrollTop += b.getBoundingClientRect().top - top; b.focus({ preventScroll: true }); // 項目が増減しても、押したボタンの位置を保つ
+    } }, 'すべての素材に使う');
+    const outline = (l, m) => [field('輪郭線', select([['none', 'なし'], ['worldCoordinates', 'あり（長さで指定）'], ['screenCoordinates', 'あり（画面の割合で指定）']], l.outlineMode, v => { l.outlineMode = v; if (v !== 'none') l.outlineWidth ||= 0.002; show(); renderPanel(); })),
+      l.outlineMode !== 'none' && [l.outlineMode === 'worldCoordinates' ? slider(l, 'outlineWidth', '太さ(mm)', 10, 0.1, '輪郭線の太さ（ミリメートル）です', 1000) : slider(l, 'outlineWidth', '太さ(%)', 1, 0.01, '画面の高さに対する太さです', 100), color(l, 'outlineColor', '輪郭線の色'), slider(l, 'outlineMix', '色なじみ', 1, 0.05, '大きいほど、輪郭線の色に素材の色と影を掛け合わせます')], share(m, 'outline', '輪郭線')];
+    const rim = (l, m) => h('details', {}, h('summary', {}, 'リムライト'), color(l, 'rimColor', '縁の光の色'), slider(l, 'rimPower', '細さ', 20, 0.1, '大きいほど縁だけが光ります'), slider(l, 'rimLift', '広がり', 1, 0.01, '大きいほど内側まで光ります'), h('p', { className: 'sub' }, '色を黒にすると消えます。'), share(m, 'rim', 'リムライト'));
+    const glow = (l, m) => h('details', {}, h('summary', {}, '発光'), color(l, 'glowColor', '発光の色'), slider(l, 'glowStrength', '強さ', 5, 0.05, '1 が標準です'), h('p', { className: 'sub' }, '色を黒にすると消えます。発光用の画像がない素材は、全体が同じ色で光ります。'), share(m, 'glow', '発光'));
     return [h('h2', {}, '素材'), state.materials.map((m, i) => { const has = m.bytes || state.doc.json.materials[i].pbrMetallicRoughness?.baseColorTexture;
       return h('section', { className: 'card' }, h('h3', {}, state.doc.json.materials[i].name ?? `material_${i}`),
         h('div', { className: 'field' }, h('span', {}, 'テクスチャ'), h('span', { className: has ? '' : 'missing' }, m.file ? `${m.file}${m.bytes ? '' : '（未読み込み）'}` : has ? 'モデルに内蔵' : 'なし'), h('label', { className: 'button' }, '画像を選ぶ', h('input', { type: 'file', accept: '.png,.jpg,.jpeg', onchange: async ev => { const f = ev.target.files[0]; if (!f) return; const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) return notice('PNGかJPEGを選んでください。'); try { await detectAlpha([m], b); m.bytes = b; m.file = f.name; notice(''); await refresh(); renderPanel(); } catch { notice('この画像は読み込めませんでした。'); } } }))),
         field('見た目', select([['mtoon', 'トゥーン（MToon）'], ['unlit', '陰影なし（Unlit）'], ['pbr', '写実的（PBR）']], m.shading, v => { m.shading = v; refresh(); renderPanel(); })),
         m.shading === 'mtoon' && field('影の明るさ', h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: m.shade, onchange: ev => { m.shade = +ev.target.value; refresh(); } })),
         field('透明', select([['OPAQUE', '不透明'], ['MASK', '切り抜き'], ['BLEND', '半透明']], m.alphaMode, v => { m.alphaMode = v; refresh(); })), toggle('裏面も表示する', m.doubleSided, v => { m.doubleSided = v; refresh(); }),
-        m.shading === 'mtoon' && [outline(m.look), rim(m.look)].flat(2), m.shading !== 'unlit' && glow(m.look)); }), !state.materials.length && h('p', {}, 'マテリアルがありません。')];
+        m.shading === 'mtoon' && [outline(m.look, m), rim(m.look, m)].flat(2), m.shading !== 'unlit' && glow(m.look, m)); }), !state.materials.length && h('p', {}, 'マテリアルがありません。')];
   },
   meta() {
     const m = state.meta, set = k => e => { m[k] = e.target.value; status(); }, input = (k, t, hint, req) => field(t + (req ? '（必須）' : ''), h('input', { value: m[k], oninput: set(k) }), hint), pick = (k, t, o) => field(t, select(o, m[k], v => { m[k] = v; }));

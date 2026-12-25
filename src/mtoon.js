@@ -18,3 +18,10 @@ export function writeLook(m, look, old, used) {
 }
 export const toHex = c => '#' + c.map(v => Math.round((v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055) * 255).toString(16).padStart(2, '0')).join('');
 export const fromHex = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16) / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+// 素材 from の輪郭線・リムライト・発光（group）を、使えるほかの素材にも写す。写した数を返す
+const usable = (m, group) => m.shading === 'mtoon' || (group === 'glow' && m.shading === 'pbr');
+export const sharesLook = (materials, from, group) => materials.filter(m => m !== from && usable(m, group));
+export function shareLook(materials, from, group) {
+  const to = sharesLook(materials, from, group), keys = Object.keys(LOOK).filter(k => k.startsWith(group));
+  for (const m of to) for (const k of keys) m.look[k] = structuredClone(from.look[k]); return to.length;
+}

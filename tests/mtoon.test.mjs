@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { BinWriter, writeGlb } from '../src/glb.js'; import { openModel } from '../src/project.js'; import { compose } from '../src/vrm.js'; import { toHex, fromHex } from '../src/mtoon.js'; import { applySettings, saveSettings } from '../src/settings.js';
+import { BinWriter, writeGlb } from '../src/glb.js'; import { openModel } from '../src/project.js'; import { compose } from '../src/vrm.js'; import { toHex, fromHex, shareLook } from '../src/mtoon.js'; import { applySettings, saveSettings } from '../src/settings.js';
 
 async function open(material, name = 'a.glb') {
   const json = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: 'Body', mesh: 0 }], materials: [{ name: 'x', ...material }], extensionsUsed: Object.keys(material.extensions ?? {}) }, w = new BinWriter(json);
@@ -24,3 +24,8 @@ test('設定ファイルの不正な見た目の値は使わない', async () =>
   const s = await open({}), before = saveSettings(s); applySettings(s, { format: 'vssemble', version: 1, materials: { x: { look: { outlineMode: '太い', outlineWidth: -1, rimColor: [1, 2], glowColor: '#fff', rimPower: '3' } } } }); assert.deepEqual(saveSettings(s), before); assert.match(s.warnings.at(-1), /x\.look\.outlineMode/);
 });
 test('色の換算は往復で変わらない', () => { for (const c of ['#000000', '#ffffff', '#0a80f3', '#010203']) assert.equal(toHex(fromHex(c)), c); assert.ok(Math.abs(fromHex('#808080')[0] - .2159) < 1e-3); });
+test('選んだ項目だけを、使えるほかの素材に写す', () => {
+  const mat = (shading, n) => ({ shading, look: { outlineMode: 'none', outlineWidth: n, outlineColor: [n, 0, 0], outlineMix: 1, rimColor: [n, n, n], rimPower: 5, rimLift: 0, glowColor: [n, 0, 0], glowStrength: 1 } }), list = [mat('mtoon', .1), mat('mtoon', .2), mat('unlit', .3), mat('pbr', .4)];
+  list[0].look.outlineMode = 'worldCoordinates'; const before = structuredClone(list); assert.equal(shareLook(list, list[0], 'outline'), 1); assert.deepEqual(list[1].look, { ...before[1].look, outlineMode: 'worldCoordinates', outlineWidth: .1, outlineColor: [.1, 0, 0] }); assert.deepEqual([list[2], list[3]], [before[2], before[3]]);
+  assert.equal(shareLook(list, list[0], 'glow'), 2); assert.deepEqual(list[3].look, { ...before[3].look, glowColor: [.1, 0, 0] }); list[0].look.glowColor[0] = 1; assert.equal(list[1].look.glowColor[0], .1); // 色の配列を共有しない
+});
