@@ -1,0 +1,30 @@
+// ファイル群 → 編集状態。ここで外部ファイル（テクスチャ）も名前で結び付ける
+import { parseFbx } from './fbx.js';
+import { fbxToGltf } from './fbx-to-gltf.js';
+import { parseGlb } from './glb.js';
+import { autoMap } from './humanoid.js';
+import { autoExpressions } from './expressions.js';
+import { defaultMeta, defaultLookAt } from './vrm.js';
+
+export async function openModel(name, buffer) {
+  let doc, textures = [], warnings = [], info;
+  if (/\.fbx$/i.test(name)) ({ doc, textures, warnings, info } = fbxToGltf(await parseFbx(buffer)));
+  else {
+    doc = parseGlb(buffer); info = { format: 'GLB' }; const j = doc.json;
+    if (j.extensions?.VRM) throw new Error('VRM 0.x の読み込みには未対応です');
+    const bad = (j.extensionsRequired ?? []).filter(e => /draco|meshopt|quantization|basisu/i.test(e)); if (bad.length) throw new Error(`圧縮されたGLBには未対応です（${bad.join(', ')}）`);
+    if (j.buffers?.some(b => b.uri) || j.images?.some(i => i.uri && !i.uri.startsWith('data:'))) throw new Error('外部ファイルを参照するGLBには未対応です。1ファイルにまとめて書き出してください');
+    if (!j.nodes?.length || !j.meshes?.length) throw new Error('GLBにメッシュが見つかりません');
+    if (j.extensions?.VRMC_vrm) warnings.push('既存のVRM設定は引き継がれません。このアプリの設定で上書きします');
+    if (j.animations?.length) warnings.push('アニメーションは書き出しに含まれません');
+  }
+  const map = autoMap(doc.json), meta = defaultMeta(); meta.name = name.replace(/\.[^.]+$/, '');
+  const fbx = /\.fbx$/i.test(name);
+  const materials = (doc.json.materials ?? []).map((m, i) => ({ file: textures[i]?.file ?? '', bytes: textures[i]?.bytes ?? null, shading: fbx || m.extensions?.VRMC_materials_mtoon ? 'mtoon' : m.extensions?.KHR_materials_unlit ? 'unlit' : 'mtoon', alphaMode: m.alphaMode ?? 'OPAQUE', doubleSided: m.doubleSided ?? false, shade: 0.8 }));
+  return { name, doc, map, meta, materials, lookAt: defaultLookAt(map), expressions: autoExpressions(doc), warnings, info };
+}
+export function attachTexture(state, name, bytes) {
+  const base = s => s.toLowerCase().normalize('NFC'); let n = 0;
+  for (const m of state.materials) if (m.file && base(m.file) === base(name)) { m.bytes = bytes; n++; }
+  return n;
+}

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; base-uri 'none'; form-action 'none'">
+<title>Vssemble — FBX・GLBからVRM 1.0へ</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header><h1>Vssemble</h1><p>FBX・GLBからVRM 1.0へ</p>
+  <div class="open"><label class="button">ファイルを開く<input type="file" multiple data-open accept=".fbx,.glb,.vrm,.png,.jpg,.jpeg"></label><label class="button">フォルダを開く<input type="file" webkitdirectory data-open></label></div></header>
+<p id="notice" role="alert" hidden></p>
+<main>
+  <section class="stage" aria-label="プレビュー">
+    <canvas id="view" tabindex="0" aria-label="モデルのプレビュー。ドラッグで回転、ホイールで拡大"></canvas>
+    <div class="empty"><h2>モデルをここにドロップ</h2><p>FBXは、テクスチャも含めたフォルダごと入れると自動で結び付きます。</p><p>ファイルはこのブラウザの中だけで処理され、どこにも送信されません。</p></div>
+    <div class="tools"><button id="fit">全身</button><button id="face">顔</button><label class="check"><input type="checkbox" id="skeleton"><span>ボーン</span></label><label class="arms"><span>腕を下ろす</span><input type="range" id="arms" min="0" max="80" value="0"></label></div>
+  </section>
+  <aside>
+    <div class="tabs" role="tablist" aria-label="設定"><button role="tab" data-tab="model">モデル</button><button role="tab" data-tab="bones">ボーン</button><button role="tab" data-tab="expressions">表情</button><button role="tab" data-tab="materials">素材</button><button role="tab" data-tab="meta">情報</button></div>
+    <div id="panel" role="tabpanel"></div>
+    <footer><ul id="issues" hidden></ul><div><p id="ready" role="status"></p><button id="export" class="primary" disabled>VRMを書き出す</button></div></footer>
+  </aside>
+</main>
+<dialog id="chooser"></dialog>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

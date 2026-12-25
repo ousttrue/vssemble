@@ -1,0 +1,137 @@
+import { openModel, attachTexture } from './project.js';
+import { check, buildVrm, compose, imageMime } from './vrm.js';
+import { BONES, autoMap } from './humanoid.js';
+import { PRESETS, listMorphs, newExpression, autoExpressions } from './expressions.js';
+import { toTPose, inspectPose } from './pose.js';
+import { Viewer } from './viewer.js';
+
+const $ = s => document.querySelector(s);
+function h(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) { if (v === undefined || v === false) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v); }
+  e.append(...kids.flat().filter(x => x !== null && x !== undefined && x !== false)); return e;
+}
+let state = null, viewer = null, files = new Map(), tab = 'model', active = null, armDown = 0;
+const isModel = n => /\.(fbx|glb|vrm)$/i.test(n), isImage = n => /\.(png|jpe?g)$/i.test(n);
+
+// ---- ファイル受け取り
+async function fromDrop(dt) {
+  const entries = [...dt.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean); if (!entries.length) return [...dt.files];
+  const out = []; const walk = async e => { if (e.isFile) { if (isModel(e.name) || isImage(e.name)) out.push(await new Promise((r, j) => e.file(r, j))); return; } const rd = e.createReader(); for (;;) { const b = await new Promise((r, j) => rd.readEntries(r, j)); if (!b.length) break; for (const x of b) await walk(x); } };
+  for (const e of entries) await walk(e); return out;
+}
+async function receive(list) {
+  notice(''); const models = list.filter(f => isModel(f.name)), images = list.filter(f => isImage(f.name));
+  try {
+    if (models.length) files = new Map(); for (const f of images) files.set(f.name.toLowerCase().normalize('NFC'), f);
+    if (models.length === 1) await open(models[0]);
+    else if (models.length > 1) choose(models);
+    else if (images.length && state) { if (!await linkTextures()) notice('モデルが参照するファイル名と一致する画像がありません。「素材」タブで個別に指定できます。'); await refresh(); renderPanel(); }
+    else notice(images.length ? '先にFBXかGLBを読み込んでください。' : 'FBX、GLB、PNG、JPEGのいずれかを選んでください。');
+  } catch (e) { fail(e); }
+}
+function choose(models) {
+  const d = $('#chooser'); d.replaceChildren(h('h2', {}, '読み込むモデルを選択'), h('div', { className: 'choices' }, models.map(f => h('button', { onclick: () => { d.close(); open(f).catch(fail); } }, h('span', {}, f.name), h('small', {}, `${(f.size / 1024).toFixed(0)} KB`)))), h('button', { className: 'quiet', onclick: () => d.close() }, 'キャンセル')); d.showModal();
+}
+async function open(f) {
+  document.body.classList.add('busy');
+  try {
+    const next = await openModel(f.name, await f.arrayBuffer()); state = next; armDown = 0; active = null; tab = 'model';
+    viewer ??= new Viewer($('#view')); viewer.weights = []; viewer.rotations = new Map(); $('#arms').value = 0;
+    await linkTextures(); document.body.classList.add('loaded'); await refresh(true); renderPanel();
+  } finally { document.body.classList.remove('busy'); }
+}
+async function linkTextures() { let n = 0; for (const m of state.materials) { const f = m.file && !m.bytes && files.get(m.file.toLowerCase().normalize('NFC')); if (f) { const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) continue; n += attachTexture(state, m.file, b); await detectAlpha(state.materials.filter(x => x.bytes === b), b); } } return n; }
+async function detectAlpha(mats, bytes) {
+  const im = await createImageBitmap(new Blob([bytes], { type: imageMime(bytes) }), { premultiplyAlpha: 'none' }), s = Math.min(1, 1024 / Math.max(im.width, im.height)), c = new OffscreenCanvas(Math.max(1, im.width * s | 0), Math.max(1, im.height * s | 0)), x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(im, 0, 0, c.width, c.height); im.close();
+  const d = x.getImageData(0, 0, c.width, c.height).data; let clear = 0, mid = 0; for (let i = 3; i < d.length; i += 4) { if (d[i] < 8) clear++; else if (d[i] < 247) mid++; }
+  for (const m of mats) m.alphaMode = !clear && !mid ? 'OPAQUE' : mid > clear * 0.5 ? 'BLEND' : 'MASK';
+}
+async function refresh(frame) { if (!state) return; viewer.humanNodes = new Set(Object.values(state.map)); await viewer.load(compose(state), frame); applyArms(); status(); }
+const notice = t => { $('#notice').textContent = t; $('#notice').hidden = !t; };
+const fail = e => { console.error(e); notice(e.message || '読み込みに失敗しました'); };
+
+// ---- 検査と書き出し
+function status() {
+  if (!state) return; const { errors, warnings } = check(state), all = [...errors.map(t => ['error', t]), ...[...state.warnings, ...warnings].map(t => ['warn', t])];
+  $('#issues').replaceChildren(...all.map(([k, t]) => h('li', { className: k }, h('b', {}, k === 'error' ? '要修正' : '確認'), ' ', t))); $('#issues').hidden = !all.length;
+  $('#export').disabled = errors.length > 0; $('#ready').textContent = errors.length ? `書き出すには ${errors.length} 件の修正が必要です` : 'VRM 1.0として書き出せます';
+  for (const [k, re] of [['bones', /ボーン|左|右|胸|向い/], ['meta', /入力|URL/]]) document.querySelector(`[data-tab=${k}]`)?.classList.toggle('bad', errors.some(e => re.test(e)));
+}
+function exportVrm() {
+  try { const blob = new Blob([buildVrm(state)], { type: 'model/gltf-binary' }), a = h('a', { href: URL.createObjectURL(blob), download: (state.meta.name.trim().replace(/[\\/:*?"<>|]/g, '_') || 'avatar') + '.vrm' }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); notice(''); $('#ready').textContent = `${a.download}（${(blob.size / 1048576).toFixed(2)} MB）を書き出しました`; } catch (e) { fail(e); }
+}
+
+// ---- パネル
+const field = (label, control, hint) => h('label', { className: 'field' }, h('span', {}, label), control, hint && h('small', {}, hint));
+const select = (opts, val, on) => { const s = h('select', { onchange: e => on(e.target.value) }, opts.map(([v, t]) => h('option', { value: v }, t))); s.value = val; return s; };
+const toggle = (label, val, on) => h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: val, onchange: e => on(e.target.checked) }), h('span', {}, label));
+function preview(name) { active = name; const e = state.expressions[name]; viewer.setWeights(e ? e.binds : []); }
+
+const panels = {
+  model() {
+    const j = state.doc.json, p = inspectPose(state.doc.json, state.map), max = Math.max(0, ...Object.values(p.angles)); let v = 0, t = 0; const seen = new Set();
+    for (const m of j.meshes) for (const x of m.primitives) { if (!seen.has(x.attributes.POSITION)) { seen.add(x.attributes.POSITION); v += j.accessors[x.attributes.POSITION].count; } t += (x.indices !== undefined ? j.accessors[x.indices].count : j.accessors[x.attributes.POSITION].count) / 3; }
+    const row = (a, b) => [h('dt', {}, a), h('dd', {}, b)], n = x => Math.round(x).toLocaleString();
+    return [h('h2', {}, '読み込んだモデル'), h('dl', {}, row('ファイル', state.name), row('形式', state.info.format), row('頂点 / 三角形', `${n(v)} / ${n(t)}`), row('割り当て済みボーン', `${Object.keys(state.map).length} 本`), row('モーフ', `${listMorphs(j).length} 個`), p.headY !== null && row('頭ボーンの高さ', `${p.headY.toFixed(2)} m`)),
+      h('h2', {}, '初期姿勢'), h('p', {}, `Tポーズからのずれは最大 ${max.toFixed(1)}° です。`, max > 15 ? '補正をおすすめします。' : 'そのまま使えます。'), h('p', { className: 'sub' }, '補正すると正面を+Zに向け、腕と脚をまっすぐに直します。'), h('button', { onclick: async () => { toTPose(state.doc.json, state.map); await refresh(true); renderPanel(); } }, '姿勢を補正')];
+  },
+  bones() {
+    const nodes = state.doc.json.nodes.map((n, i) => [String(i), n.name ?? `node_${i}`]).filter(([i]) => state.doc.json.nodes[i].mesh === undefined);
+    const row = b => { const s = select([['', '（なし）'], ...nodes], String(state.map[b.name] ?? ''), v => { if (v === '') delete state.map[b.name]; else state.map[b.name] = +v; viewer.highlight = v === '' ? -1 : +v; viewer.humanNodes = new Set(Object.values(state.map)); viewer.draw(); s.closest('.bone').classList.toggle('missing', b.required && v === ''); applyArms(); status(); }); s.addEventListener('focus', () => { viewer.highlight = state.map[b.name] ?? -1; viewer.draw(); });
+      return h('label', { className: 'bone' + (b.required && state.map[b.name] === undefined ? ' missing' : '') }, h('span', {}, b.label, b.required && h('i', {}, '必須')), s); };
+    const g = (t, f, openIt) => h('details', { open: openIt }, h('summary', {}, t), BONES.filter(f).map(row));
+    return [h('div', { className: 'head' }, h('h2', {}, 'ボーンの割り当て'), h('button', { className: 'quiet', onclick: () => { state.map = autoMap(state.doc.json); refresh(); renderPanel(); } }, '自動でやり直す')), h('p', { className: 'sub' }, '項目を選ぶと、該当するボーンがプレビューで赤く表示されます。'),
+      g('体幹と頭', b => !/^(left|right)/.test(b.name) || /Eye/.test(b.name), true), g('左半身', b => /^left/.test(b.name) && !b.finger && !/Eye/.test(b.name), true), g('右半身', b => /^right/.test(b.name) && !b.finger && !/Eye/.test(b.name), true), g('左手の指', b => /^left/.test(b.name) && b.finger, false), g('右手の指', b => /^right/.test(b.name) && b.finger, false)];
+  },
+  expressions() {
+    const morphs = listMorphs(state.doc.json); if (!morphs.length) return [h('h2', {}, '表情'), h('p', {}, 'このモデルにはモーフがないため、表情を設定できません。')];
+    const id = m => `${m.node}:${m.index}`, multi = new Set(morphs.map(m => m.node)).size > 1, label = m => multi ? `${m.name}（${m.mesh}）` : m.name;
+    const names = Object.keys(state.expressions), cur = active && state.expressions[active] ? active : names[0]; if (cur !== active) preview(cur);
+    const e = state.expressions[cur], info = PRESETS.find(p => p[0] === cur), show = () => { viewer.setWeights(e.binds); status(); };
+    const chips = g => h('div', { className: 'chips' }, h('span', {}, g), h('div', {}, names.filter(n => g === '追加' ? state.expressions[n].custom : PRESETS.find(p => p[0] === n)?.[2] === g).map(n => h('button', { className: (n === cur ? 'on' : '') + (state.expressions[n].binds.length ? '' : ' empty'), 'aria-pressed': String(n === cur), title: n, onclick: () => { preview(n); renderPanel(); } }, PRESETS.find(p => p[0] === n)?.[1] ?? n))));
+    const ov = (k, t) => field(t, select([['none', '抑制しない'], ['block', '止める'], ['blend', '弱める']], e[k], v => { e[k] = v; }));
+    const nameInput = h('input', { placeholder: '新しい表情の名前', 'aria-label': '新しい表情の名前' });
+    return [h('div', { className: 'head' }, h('h2', {}, '表情'), h('button', { className: 'quiet', onclick: () => { state.expressions = autoExpressions(state.doc); preview('happy'); status(); renderPanel(); } }, '自動でやり直す')),
+      ['感情', '口', 'まばたき', '視線', 'その他'].map(chips), names.some(n => state.expressions[n].custom) && chips('追加'),
+      h('form', { className: 'add', onsubmit: ev => { ev.preventDefault(); const n = nameInput.value.trim(); if (!n) return; if (state.expressions[n]) return notice('同じ名前の表情があります。'); notice(''); state.expressions[n] = { ...newExpression(), custom: true }; preview(n); renderPanel(); } }, nameInput, h('button', { className: 'quiet' }, '追加')),
+      h('section', { className: 'card' }, h('div', { className: 'head' }, h('h3', {}, `${info ? `${info[2] === 'その他' ? '' : info[2] + '：'}${info[1]}` : cur}`), info ? h('code', {}, cur) : h('button', { className: 'quiet', onclick: () => { delete state.expressions[cur]; preview('happy'); renderPanel(); } }, 'この表情を削除')),
+        !e.binds.length && h('p', { className: 'sub' }, 'モーフが割り当てられていません。空のプリセットは書き出されません。'),
+        e.binds.map((b, i) => { const out = h('output', {}, b.weight.toFixed(2)); return h('div', { className: 'bind' }, select(morphs.map(m => [id(m), label(m)]), id(b), v => { [b.node, b.index] = v.split(':').map(Number); show(); }), h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: b.weight, 'aria-label': 'ウェイト', oninput: ev => { b.weight = +ev.target.value; out.textContent = b.weight.toFixed(2); show(); } }), out, h('button', { className: 'quiet', 'aria-label': 'モーフを外す', onclick: () => { e.binds.splice(i, 1); show(); renderPanel(); } }, '外す')); }),
+        h('button', { onclick: () => { const m = morphs.find(m => !e.binds.some(b => id(b) === id(m))); if (m) e.binds.push({ node: m.node, index: m.index, weight: 1 }); show(); renderPanel(); } }, 'モーフを追加'),
+        h('details', {}, h('summary', {}, '他の動きとの重なり'), ov('overrideBlink', 'まばたき'), ov('overrideLookAt', '視線'), ov('overrideMouth', '口の動き'), toggle('オンかオフだけで切り替える', e.isBinary, v => { e.isBinary = v; }))),
+      h('h2', {}, '視線の動かし方'), field('方式', select([['bone', '目のボーンを回す'], ['expression', '視線の表情を使う']], state.lookAt.type, v => { state.lookAt.type = v; renderPanel(); })),
+      state.lookAt.type === 'bone' && [['horizontal', '左右の最大角度'], ['vertical', '上下の最大角度']].map(([k, t]) => field(t, h('input', { type: 'number', min: 0, max: 90, value: state.lookAt[k], onchange: ev => { state.lookAt[k] = Math.max(0, Math.min(90, +ev.target.value || 0)); ev.target.value = state.lookAt[k]; } })))];
+  },
+  materials() {
+    return [h('h2', {}, '素材'), state.materials.map((m, i) => { const has = m.bytes || state.doc.json.materials[i].pbrMetallicRoughness?.baseColorTexture;
+      return h('section', { className: 'card' }, h('h3', {}, state.doc.json.materials[i].name ?? `material_${i}`),
+        h('div', { className: 'field' }, h('span', {}, 'テクスチャ'), h('span', { className: has ? '' : 'missing' }, m.file ? `${m.file}${m.bytes ? '' : '（未読み込み）'}` : has ? 'モデルに内蔵' : 'なし'), h('label', { className: 'button' }, '画像を選ぶ', h('input', { type: 'file', accept: '.png,.jpg,.jpeg', onchange: async ev => { const f = ev.target.files[0]; if (!f) return; const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) return notice('PNGかJPEGを選んでください。'); try { await detectAlpha([m], b); m.bytes = b; m.file = f.name; notice(''); await refresh(); renderPanel(); } catch { notice('この画像は読み込めませんでした。'); } } }))),
+        field('見た目', select([['mtoon', 'トゥーン（MToon）'], ['unlit', '陰影なし（Unlit）'], ['pbr', '写実的（PBR）']], m.shading, v => { m.shading = v; refresh(); renderPanel(); })),
+        m.shading === 'mtoon' && field('影の明るさ', h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: m.shade, onchange: ev => { m.shade = +ev.target.value; refresh(); } })),
+        field('透明', select([['OPAQUE', '不透明'], ['MASK', '切り抜き'], ['BLEND', '半透明']], m.alphaMode, v => { m.alphaMode = v; refresh(); })), toggle('裏面も表示する', m.doubleSided, v => { m.doubleSided = v; refresh(); })); }), !state.materials.length && h('p', {}, 'マテリアルがありません。')];
+  },
+  meta() {
+    const m = state.meta, set = k => e => { m[k] = e.target.value; status(); }, input = (k, t, hint, req) => field(t + (req ? '（必須）' : ''), h('input', { value: m[k], oninput: set(k) }), hint), pick = (k, t, o) => field(t, select(o, m[k], v => { m[k] = v; }));
+    return [h('h2', {}, '作品の情報'), input('name', 'アバター名', '', true), input('authors', '作者', '複数いる場合は「、」で区切ります。', true), input('version', 'モデルのバージョン'), input('copyrightInformation', '著作権表示'), input('contactInformation', '連絡先'), input('references', '参照元のURL'), input('thirdPartyLicenses', '第三者ライセンス'),
+      h('h2', {}, '利用条件'), h('p', { className: 'sub' }, '初期値は最も厳しい設定です。元モデルの規約に合わせて変更してください。'),
+      pick('avatarPermission', 'アバターとして使える人', [['onlyAuthor', '作者のみ'], ['onlySeparatelyLicensedPerson', '別途許可された人'], ['everyone', '全員']]), pick('commercialUsage', '商用利用', [['personalNonProfit', '個人の非営利のみ'], ['personalProfit', '個人の営利まで'], ['corporation', '法人も可']]), pick('creditNotation', 'クレジット表記', [['required', '必要'], ['unnecessary', '不要']]), pick('modification', '改変', [['prohibited', '禁止'], ['allowModification', '許可（改変物の再配布は禁止）'], ['allowModificationRedistribution', '許可（改変物の再配布も可）']]),
+      [['allowRedistribution', '再配布を許可'], ['allowExcessivelyViolentUsage', '過度な暴力表現を許可'], ['allowExcessivelySexualUsage', '過度な性的表現を許可'], ['allowPoliticalOrReligiousUsage', '政治・宗教目的の利用を許可'], ['allowAntisocialOrHateUsage', '反社会的・憎悪表現を許可']].map(([k, t]) => toggle(t, m[k], v => { m[k] = v; })), input('otherLicenseUrl', 'その他ライセンスのURL')];
+  },
+};
+function renderPanel() {
+  if (!state) return; const p = $('#panel'), y = p.scrollTop, same = p.dataset.tab === tab; p.dataset.tab = tab;
+  document.querySelectorAll('[data-tab][role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  if (tab !== 'expressions') { active = null; viewer.setWeights([]); } if (tab !== 'bones') viewer.highlight = -1; viewer.skeleton = $('#skeleton').checked || tab === 'bones'; viewer.draw();
+  p.replaceChildren(...panels[tab]().flat(3).filter(Boolean)); p.scrollTop = same ? y : 0; status();
+}
+function applyArms() { const a = armDown * Math.PI / 360, m = new Map(); for (const [k, s] of [['leftUpperArm', -1], ['rightUpperArm', 1]]) if (state?.map[k] !== undefined && a) m.set(state.map[k], [0, 0, s * Math.sin(a), Math.cos(a)]); viewer?.setRotations(m); }
+
+// ---- 操作の登録
+for (const i of document.querySelectorAll('input[data-open]')) i.addEventListener('change', e => { receive([...e.target.files]); e.target.value = ''; });
+document.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); }); document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
+document.addEventListener('drop', async e => { e.preventDefault(); document.body.classList.remove('drag'); try { receive(await fromDrop(e.dataTransfer)); } catch (x) { fail(x); } });
+const tabs = [...document.querySelectorAll('[role=tab]')]; tabs.forEach((b, i) => { b.addEventListener('click', () => { tab = b.dataset.tab; renderPanel(); }); b.addEventListener('keydown', e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; n.focus(); n.click(); } }); });
+$('#skeleton').addEventListener('change', renderPanel); $('#arms').addEventListener('input', e => { armDown = +e.target.value; applyArms(); });
+$('#fit').addEventListener('click', () => viewer.frame()); $('#face').addEventListener('click', () => { const w = viewer.world[state.map.head]; if (w) viewer.frame([w[12], w[13] + 0.08, w[14]]); });
+$('#export').addEventListener('click', exportVrm);

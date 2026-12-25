@@ -1,0 +1,14 @@
+// index.html の CSP は公開用の厳しい設定。開発時だけ、HMR に必要な通信とスタイル挿入を許可する
+export const devCsp = {
+  name: 'dev-csp',
+  apply: 'serve',
+  transformIndexHtml: html => html.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'; connect-src 'self' ws:"),
+};
+
+export default {
+  base: './', // GitHub Pages のサブパス（/リポジトリ名/）でも動くように相対パスにする
+  plugins: [devCsp],
+  server: { host: 'localhost' }, // LAN に公開しない
+  preview: { host: 'localhost' },
+  build: { outDir: 'docs', target: 'es2022', modulePreload: { polyfill: false } },
+};

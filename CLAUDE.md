@@ -1,0 +1,74 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Vssemble
+
+読みは「ヴァセンブル」。VRM + assemble の造語で、「組み立てるだけ」の意味。
+
+FBX / GLB の人型モデルを VRM 1.0 に変換するブラウザアプリ。GitHub Pages で静的に配信し、処理はすべてブラウザ内で行う。UI・コメント・ドキュメントは日本語。
+
+## コマンド
+
+Node.js 22.12 以降を使う。Vite は未導入で、`package-lock.json` と `docs/` もまだない。採用の確認が済んで導入するまで、`dev` / `build` / `preview` / `npm ci` は使えない。導入したらこの段落を消す。
+
+- `npm run dev` — Vite の開発サーバー
+- `npm run build` — `docs/` に出力（GitHub Pages の公開元。コミットする）
+- `npm run preview` — ビルド結果の確認
+- `npm test` — Node.js 標準のテスト。Vite は不要
+- `node --test tests/core.test.mjs` — ファイル単位で実行
+- `node --test --test-name-pattern="Tポーズ"` — テスト名で絞り込む
+
+Python のサーバーは使わない。
+
+## 依存パッケージ
+
+- 実行時の依存はゼロ。FBX解析、GLB入出力、WebGL描画は自作しており、この方針を保つ。
+- 開発時の依存は Vite だけを想定している。
+- パッケージ（GitHub Actions を含む）を追加・更新する前に、組織のホワイトリストを確認する。未掲載なら信頼性と実績を調べ、間接依存も含めて内部コードを監査する。意図の分からないコードやプロンプトインジェクションの痕跡があれば採用しない。
+- バージョンは範囲指定せず固定し、`package-lock.json` をコミットする。インストールは `npm ci` を使う。
+- Vite は CVE-2026-140097 の修正版（6.4.6 / 7.3.8 / 8.1.7 / 8.2.6 / 8.3.7 以降）を使う。開発サーバーを `--host` で LAN に公開しない。
+
+## 処理の流れ
+
+```
+ファイル → project.js (openModel) → 編集状態 state → vrm.js (compose) → viewer.js / writeGlb
+              ├ fbx.js → fbx-to-gltf.js
+              ├ glb.js
+              └ humanoid.js / expressions.js（自動割り当て）
+```
+
+- 中間形式は glTF の `{ json, bin }`。FBX も GLB も、読み込み後は同じ経路を通る。
+- `state` が編集データの正本。プレビューと書き出しは、どちらも `compose(state)` の結果を使う。ビューア側のデータを編集しない。
+- `compose` は `state.doc` を変更しない。例外的に `pose.js` の姿勢補正だけが `state.doc.json` を直接書き換える。
+- `main.js` で `state` を変えたら、出力の見た目に関わる変更は `refresh()`（`compose` からやり直す）、検査結果だけなら `status()`、パネルの表示項目が変わるなら `renderPanel()` を呼ぶ。
+- 表情の確認（`setWeights`）と腕の上げ下げ（`setRotations`）はプレビュー専用で、書き出しには影響しない。
+- DOM に触れてよいのは `main.js` と `viewer.js` だけ。ほかは Node.js でもそのまま動くように保つ。
+
+## 守ること
+
+- 座標は右手系・Y-up・メートル、正面は +Z、モデルの左は +X。
+- FBX のスケールは頂点とボーン位置に焼き込み、出力ノードに scale を付けない。
+- スキンメッシュはシーン直下の無変換ノードに置く。頂点はバインド時のモデル空間。
+- Tポーズ補正はノードの回転だけを変え、inverseBindMatrix は変えない。
+- モーフは sparse accessor で格納し、indices は昇順にする。
+- VRM 1.0 の親指は Metacarpal / Proximal / Distal。ほかの指の Proximal / Intermediate / Distal と異なる。
+- MToon には `KHR_materials_unlit` も併記する。種類の判定では MToon を先に見る。
+- ライセンス項目の初期値は最も厳しい設定にする。
+- `index.html` の CSP を緩めない。モデルを外部へ送信する処理を入れない。開発時の緩和は `vite.config.js` で行う。
+- 壊れた入力は、原因が分かる日本語のエラーで断る。
+- `check` / `checkHumanoid` のエラー文を変えるときは、`main.js` の `status()` の正規表現も確認する。文言でタブの印を決めている。
+
+## 変更したら
+
+- `npm test` を実行する。不具合を直すときは再現テストを足す。
+- 画面を変えたら、幅 1360px と 390px で確認する。
+- 出力形式を変えたら、UniVRM か three-vrm を使うビューアでも開く。
+
+## 素材の扱い
+
+モデル、テクスチャ、変換後の VRM をリポジトリに入れない。`.gitignore` は PNG / JPEG を除外しないので、`git add` の前に確認する。テストには合成データを使う。
+
+## 未対応
+
+SpringBone（次の予定）、Node Constraint、アウトライン、発光、法線マップ、モーフの法線差分、ASCII FBX、圧縮 GLB、VRM 0.x。
