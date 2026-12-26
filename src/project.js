@@ -10,6 +10,7 @@ import { autoColliders } from './colliders.js';
 import { importVrm, isVrm1 } from './vrm-import.js';
 import { readLook, slots } from './mtoon.js';
 import { sourceImages } from './materials.js';
+import { toImage } from './tga.js';
 import { isVrm0, migrateVrm0 } from './vrm0.js';
 import { defaultMeta, defaultLookAt, imageMime } from './vrm.js';
 
@@ -25,9 +26,10 @@ export async function openModel(name, buffer) {
     if (j.extensions?.VRMC_vrm && !isVrm1(j)) warnings.push(msg('対応していない版のVRM設定は引き継がれません。このアプリの設定で上書きします'));
     if (j.animations?.length) warnings.push(msg('アニメーションは書き出しに含まれません'));
   }
+  for (const t of textures.flatMap(t => [t, t?.normal, t?.glow])) if (t?.bytes) t.bytes = await toImage(t.bytes) ?? t.bytes; // 埋め込みの TGA は PNG に変える
   const map = autoMap(doc.json), springs = autoSprings(doc, map), meta = defaultMeta(); meta.name = name.replace(/\.[^.]+$/, '');
   const fbx = /\.fbx$/i.test(name);
-  const image = t => ({ file: t?.file ?? '', bytes: imageMime(t?.bytes) ? t.bytes : null }); // 埋め込みでも、TGA などは使えない
+  const image = t => ({ file: t?.file ?? '', bytes: imageMime(t?.bytes) ? t.bytes : null }); // 埋め込みでも、PSD などは使えない
   const materials = (doc.json.materials ?? []).map((m, i) => ({ ...image(textures[i]), maps: { normal: { ...image(textures[i]?.normal), scale: textures[i]?.normal?.scale ?? 1 }, glow: image(textures[i]?.glow) }, shading: fbx || m.extensions?.VRMC_materials_mtoon ? 'mtoon' : m.extensions?.KHR_materials_unlit ? 'unlit' : 'mtoon', alphaMode: m.alphaMode ?? 'OPAQUE', doubleSided: m.doubleSided ?? false, shade: 0.8, look: readLook(m) }));
   const state = { name, doc, map, meta, materials, sources: fbx ? sourceImages(textures) : null, lookAt: defaultLookAt(map), expressions: autoExpressions(doc), springs, colliders: autoColliders(doc, map, springs), firstPerson: new Map(), splits: [], baked: [], thumbnail: { file: '', bytes: null }, warnings, info };
   if (isVrm1(doc.json)) importVrm(state);

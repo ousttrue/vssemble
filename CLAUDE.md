@@ -59,6 +59,7 @@ Python のサーバーは使わない。
 - VRM 0.x は、`vrm0.js` が読み込み直後に glTF ごと 1.0 の形へ書き換え、あとは 1.0 と同じ `vrm-import.js` を通す。0.x 専用の分岐をほかに増やさない。0.x の設定は Unity の左手系なので、ベクトルは x を反転する。換算の規則は UniVRM の Migration に合わせる。
 - 輪郭線、リムライト、発光は `mtoon.js` の `look` に持ち、`compose` は `state.doc` の値から変えた項目だけを書く。色は線形で持ち、画面の色選択とは `toHex` / `fromHex` で換算する。
 - 素材の画像は、基本色を素材自身（`file` / `bytes`）に、法線マップと発光を `maps` に持つ。名前で結び付ける処理は `slots(m)` ですべての枠を回す。
+- 画像ファイルは `tga.js` の `toImage` を通して読む。TGA はここで PNG になり、`bytes` には PNG / JPEG だけが入る（`file` は元の名前のまま）。
 - サムネイルは、新しく指定した画像を `state.thumbnail` に、読み込んだ VRM の画像の番号を `meta.thumbnailImage` に持つ。前者を優先する。
 - 差分ファイル（`settings.js`）はノードなどを番号でなく名前で記録する。編集できる項目を `state` に足したら、`saveSettings` と `applySettings` にも足す。形式を互換性なく変えるときは `VERSION` を上げる。
 - `compose` は `state.doc` を変更しない。例外は2つで、`pose.js` の姿勢補正が `state.doc.json` のノードを、`split.js` のモーフの左右分割が `state.doc` のメッシュを直接書き換える（モーフは末尾に足し、既存の番号は変えない）。どちらも差分ファイルには操作を記録し、適用時にやり直す。
@@ -95,7 +96,7 @@ Python のサーバーは使わない。
 
 ## 素材の扱い
 
-モデル、テクスチャ、変換後の VRM をリポジトリに入れない。`.gitignore` は PNG / JPEG を除外しないので、`git add` の前に確認する。テストには合成データを使う。
+モデル、テクスチャ、変換後の VRM をリポジトリに入れない。`.gitignore` は PNG / JPEG / TGA を除外しないので、`git add` の前に確認する。テストには合成データを使う。
 
 ## 未対応
 

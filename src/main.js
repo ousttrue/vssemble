@@ -1,5 +1,6 @@
 import { getLang, msg, recall, retell, setLang, tr } from './i18n.js';
 import { openModel, attachTexture } from './project.js';
+import { toImage } from './tga.js';
 import { check, buildVrm, compose, imageMime } from './vrm.js';
 import { BONES, autoMap, boneDef } from './humanoid.js';
 import { PRESETS, listMorphs, morphBinds, newExpression, autoExpressions } from './expressions.js';
@@ -28,7 +29,7 @@ let state = null, viewer = null, files = new Map(), settings = [], tab = 'humano
 const muscles = new Map(); // 動きの確認用のマッスル（名前 → 度）。プレビュー専用
 const opened = new Set(); // 「ヒューマノイド」で開いているグループ。パネルを作り直しても保つ
 const FIRST = { detail: 'model', setup: 'humanoid' }; let lastTab = { ...FIRST }; // 上の段ごとに、最後に開いたタブ
-const isModel = n => /\.(fbx|glb|vrm)$/i.test(n), isImage = n => /\.(png|jpe?g)$/i.test(n);
+const isModel = n => /\.(fbx|glb|vrm)$/i.test(n), isImage = n => /\.(png|jpe?g|tga)$/i.test(n);
 
 // ---- ファイル受け取り
 const dropped = new WeakMap(), pathOf = f => dropped.get(f) ?? (f.webkitRelativePath || f.name); // ドロップしたファイルには相対パスが付かないため、別に覚えておく
@@ -45,7 +46,7 @@ async function receive(list) {
     else if (models.length > 1) choose(models);
     else if (configs.length && state) { applySettings(state, parseSettings(await configs[0].text())); await linkTextures(); await refresh(true); renderPanel(); notice(msg`${configs[0].name} を適用しました`); }
     else if (images.length && state) { if (!await linkTextures()) notice(msg('モデルが参照するファイル名と一致する画像がありません。「素材」タブで個別に指定できます。')); await refresh(); renderPanel(); }
-    else notice(images.length || configs.length ? msg('先にFBXかGLBを読み込んでください。') : msg('FBX、GLB、PNG、JPEGのいずれかを選んでください。'));
+    else notice(images.length || configs.length ? msg('先にFBXかGLBを読み込んでください。') : msg('FBX、GLB、PNG、JPEG、TGAのいずれかを選んでください。'));
   } catch (e) { fail(e); }
 }
 function choose(models) {
@@ -62,10 +63,11 @@ async function open(f) {
     await linkTextures(); document.body.classList.add('loaded'); await refresh(true); renderPanel();
   } finally { document.body.classList.remove('busy'); }
 }
+const converted = new WeakMap(), readImage = f => { if (!converted.has(f)) converted.set(f, f.arrayBuffer().then(b => toImage(new Uint8Array(b)))); return converted.get(f); }; // TGA の変換は重いので、ファイルごとに一度だけ行う
 async function linkTextures() { let n = 0; // 差分ファイルで指定された画像がなければ、モデルに埋め込まれた画像に戻す
-  for (const m of [...state.materials.flatMap(slots), state.thumbnail]) { const f = m.file && !m.bytes && files.get(m.file.toLowerCase().normalize('NFC')); if (f) { const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) continue; n += attachTexture(state, m.file, b); const mats = state.materials.filter(x => x.bytes === b && !x.alphaFixed); if (mats.length) await detectAlpha(mats, b); } }
+  for (const m of [...state.materials.flatMap(slots), state.thumbnail]) { const f = m.file && !m.bytes && files.get(m.file.toLowerCase().normalize('NFC')); if (f) { const b = await readImage(f); if (!b) continue; n += attachTexture(state, m.file, b); const mats = state.materials.filter(x => x.bytes === b && !x.alphaFixed); if (mats.length) await detectAlpha(mats, b); } }
   for (const m of state.materials.flatMap(slots)) { if (!m.bytes && m.embedded) Object.assign(m, m.embedded); delete m.embedded; }
-  const read = new Map(); for (const t of state.sources?.flat() ?? []) { const key = t.file.toLowerCase().normalize('NFC'), f = !t.bytes && files.get(key); if (!f) continue; if (!read.has(key)) read.set(key, new Uint8Array(await f.arrayBuffer())); if (imageMime(read.get(key))) t.bytes = read.get(key); } // 「モデル詳細」に出す元の画像
+  for (const t of state.sources?.flat() ?? []) { const f = !t.bytes && files.get(t.file.toLowerCase().normalize('NFC')); if (f) t.bytes = await readImage(f); } // 「モデル詳細」に出す元の画像
   return n; }
 async function detectAlpha(mats, bytes) {
   const im = await createImageBitmap(new Blob([bytes], { type: imageMime(bytes) }), { premultiplyAlpha: 'none' }), s = Math.min(1, 1024 / Math.max(im.width, im.height)), c = new OffscreenCanvas(Math.max(1, im.width * s | 0), Math.max(1, im.height * s | 0)), x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(im, 0, 0, c.width, c.height); im.close();
@@ -94,8 +96,8 @@ function exportVrm() { // VRM を読み込んだときは、VRM 自身が設定�
 
 // ---- パネル
 // slot は画像の枠、has は画像があるか、use は読めることを確かめて使う処理
-const picker = (label, slot, has, use) => h('div', { className: 'field' }, h('span', {}, label), h('span', { className: !has && (slot.file || slot.maps) ? 'missing' : '' }, slot.file ? `${slot.captured ? tr(CAPTURED) : slot.file}${slot.bytes ? '' : tr('（未読み込み）')}` : has ? tr('モデルに内蔵') : tr('なし')), h('label', { className: 'button' }, tr('画像を選ぶ'), h('input', { type: 'file', accept: '.png,.jpg,.jpeg', 'aria-label': tr`${label}の画像を選ぶ`, onchange: async ev => {
-  const f = ev.target.files[0]; if (!f) return; const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) return notice(msg('PNGかJPEGを選んでください。')); try { await use(b); slot.bytes = b; slot.file = f.name; notice(''); await refresh(); renderPanel(); } catch { notice(msg('この画像は読み込めませんでした。')); } } })));
+const picker = (label, slot, has, use) => h('div', { className: 'field' }, h('span', {}, label), h('span', { className: !has && (slot.file || slot.maps) ? 'missing' : '' }, slot.file ? `${slot.captured ? tr(CAPTURED) : slot.file}${slot.bytes ? '' : tr('（未読み込み）')}` : has ? tr('モデルに内蔵') : tr('なし')), h('label', { className: 'button' }, tr('画像を選ぶ'), h('input', { type: 'file', accept: '.png,.jpg,.jpeg,.tga', 'aria-label': tr`${label}の画像を選ぶ`, onchange: async ev => {
+  const f = ev.target.files[0]; if (!f) return; const b = await readImage(f); if (!b) return notice(msg('PNG、JPEG、TGAのいずれかを選んでください。')); try { await use(b); slot.bytes = b; slot.file = f.name; notice(''); await refresh(); renderPanel(); } catch { notice(msg('この画像は読み込めませんでした。')); } } })));
 const decode = async b => (await createImageBitmap(new Blob([b], { type: imageMime(b) }))).close();
 const field = (label, control, hint) => h('label', { className: 'field' }, h('span', {}, label), control, hint && h('small', {}, hint));
 const select = (opts, val, on) => { const s = h('select', { onchange: e => on(e.target.value) }, opts.map(([v, t]) => h('option', { value: v }, t))); s.value = val; return s; };

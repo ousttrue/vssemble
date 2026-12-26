@@ -17,7 +17,7 @@ export function parentMap(json) { const p = new Array(json.nodes.length).fill(-1
 
 const JP = { 腰: 'hips', 下半身: null, 上半身: 'spine', 上半身2: 'chest', 首: 'neck', 頭: 'head', 目: 'eye', 肩: 'shoulder', 腕: 'upperarm', ひじ: 'lowerarm', 手首: 'hand', 足: 'upperleg', ひざ: 'lowerleg', 足首: 'foot', つま先: 'toes' };
 function parse(raw) {
-  let n = raw.replace(/_\d+$/, m => m).replace(/^.*:/, '').replace(/^mixamorig\d*_?/i, '').replace(/^J_(Bip|Adj|Sec)_/i, '').replace(/^(Bip\d+|ValveBiped|DEF|ORG)[-_ .]+/i, '');
+  let n = raw.replace(/_\d+$/, m => m).replace(/^.*:/, '').replace(/^mixamorig\d*_?/i, '').replace(/^Character\d*_/i, '').replace(/^J_(Bip|Adj|Sec)_/i, '').replace(/^(Bip\d+|ValveBiped|DEF|ORG)[-_ .]+/i, '');
   let side = null;
   const jp = n.match(/^([左右])(.+)$/); if (jp) { side = jp[1] === '左' ? 'left' : 'right'; n = jp[2]; }
   if (n in JP) return { side, key: JP[n], num: null };

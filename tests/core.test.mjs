@@ -18,6 +18,7 @@ function human(names) {
 const NAMES = {
   blender: ['Hips', 'Spine', 'Head', 'upper_arm.L', 'lower_arm.L', 'hand.L', 'upper_leg.L', 'lower_leg.L', 'foot.L', 'upper_arm.R', 'lower_arm.R', 'hand.R', 'upper_leg.R', 'lower_leg.R', 'foot.R'],
   mixamo: ['Hips', 'Spine', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightArm', 'RightForeArm', 'RightHand', 'RightUpLeg', 'RightLeg', 'RightFoot'].map(n => 'mixamorig:' + n),
+  humanik: ['Hips', 'Spine', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightArm', 'RightForeArm', 'RightHand', 'RightUpLeg', 'RightLeg', 'RightFoot'].map(n => 'Character1_' + n),
   vrchat: ['Hips', 'Spine', 'Head', 'Left arm', 'Left elbow', 'Left wrist', 'Left leg', 'Left knee', 'Left ankle', 'Right arm', 'Right elbow', 'Right wrist', 'Right leg', 'Right knee', 'Right ankle'],
   vroid: ['J_Bip_C_Hips', 'J_Bip_C_Spine', 'J_Bip_C_Head', 'J_Bip_L_UpperArm', 'J_Bip_L_LowerArm', 'J_Bip_L_Hand', 'J_Bip_L_UpperLeg', 'J_Bip_L_LowerLeg', 'J_Bip_L_Foot', 'J_Bip_R_UpperArm', 'J_Bip_R_LowerArm', 'J_Bip_R_Hand', 'J_Bip_R_UpperLeg', 'J_Bip_R_LowerLeg', 'J_Bip_R_Foot'],
 };
