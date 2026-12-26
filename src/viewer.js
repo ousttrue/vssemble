@@ -142,7 +142,7 @@ export class Viewer {
     const f = [-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)], r = [Math.cos(yaw), 0, -Math.sin(yaw)], u = M.cross(r, f), eye = target.map((v, k) => v - f[k] * dist), d = Math.max(0.01, M.dot(M.sub(origin, eye), f) / 2);
     return eye.map((v, k) => v + (f[k] + r[k] * x + u[k] * y) * d);
   }
-  // 今の視点を正方形で撮る。ボーンや当たり判定は写さない
+  // 今の視点を正方形で撮る。ノードの線や当たり判定は写さない
   async capture(size, background) {
     const { skeleton, highlight, shapes, guide } = this, o = new OffscreenCanvas(size, size), x = o.getContext('2d'); Object.assign(this, { shot: size, skeleton: false, highlight: -1, shapes: false, guide: null });
     try { this.render(); x.fillStyle = background; x.fillRect(0, 0, size, size); x.drawImage(this.canvas, 0, 0); } finally { Object.assign(this, { shot: undefined, skeleton, highlight, shapes, guide }); this.render(); }

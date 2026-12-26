@@ -8,6 +8,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 FBX / GLB の人型モデルを VRM 1.0 に変換するブラウザアプリ。GitHub Pages で静的に配信し、処理はすべてブラウザ内で行う。UI・コメント・ドキュメントは日本語。
 
+## 用語
+
+画面、コメント、ドキュメント、変数名で使い分ける。
+
+- ノード（node）：glTF のノード。木構造と TRS を持つ。揺れものの対象やプレビューの線もノードと呼ぶ。
+- ジョイント（joint）：スキニングでウェイトを割り当てる先の点。`skins[].joints` に入っているノード。
+- ボーン（bone）：ヒューマノイドのボーン。head と tail の組で、長さを持つ。`state.map` はボーン名から head のノードを引く。
+
+VRM の仕様にある名前（`humanBones`、SpringBone の `joints`）は、仕様のまま使う。SpringBone の joint を指すときは「SpringBone の joint」と書き、スキンのジョイントと区別する。
+
 ## コマンド
 
 Node.js 22.12 以降を使う。
@@ -60,7 +70,7 @@ Python のサーバーは使わない。
 ## 守ること
 
 - 座標は右手系・Y-up・メートル、正面は +Z、モデルの左は +X。
-- FBX のスケールは頂点とボーン位置に焼き込み、出力ノードに scale を付けない。
+- FBX のスケールは頂点とノード位置に焼き込み、出力ノードに scale を付けない。
 - スキンメッシュはシーン直下の無変換ノードに置く。頂点はバインド時のモデル空間。
 - Tポーズ補正はノードの回転だけを変え、inverseBindMatrix は変えない。
 - モーフは sparse accessor で格納し、indices は昇順にする。

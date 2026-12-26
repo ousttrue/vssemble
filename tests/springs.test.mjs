@@ -1,7 +1,7 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { BinWriter, parseGlb, writeGlb } from '../src/glb.js'; import { openModel } from '../src/project.js'; import { buildVrm, check, compose } from '../src/vrm.js'; import { worldMatrices } from '../src/pose.js'; import { SpringSim, STEP, turnAngle } from '../src/spring-sim.js'; import * as M from '../src/math.js';
 
-// [名前, 親, 位置, ウェイトの有無]。人型に、髪・スカート・補助ボーンなどを付けたもの
+// [名前, 親, 位置, ウェイトの有無]。人型に、髪・スカート・補助ノードなどを付けたもの
 const HUMAN = [['Hips', null, [0, 1, 0]], ['Spine', 'Hips', [0, .1, 0]], ['Head', 'Spine', [0, .4, 0]], ...['Left', 'Right'].flatMap(s => { const x = s === 'Left' ? 1 : -1; return [[s + 'Arm', 'Spine', [.15 * x, .3, 0]], [s + 'ForeArm', s + 'Arm', [.25 * x, 0, 0]], [s + 'Hand', s + 'ForeArm', [.25 * x, 0, 0]], [s + 'UpLeg', 'Hips', [.1 * x, 0, 0]], [s + 'Leg', s + 'UpLeg', [0, -.45, 0]], [s + 'Foot', s + 'Leg', [0, -.45, 0]]]; })];
 function glb(extra) {
   const json = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [], materials: [{ name: 'm' }] }, idx = {}, weighted = [];
@@ -15,7 +15,7 @@ const open = async extra => { const s = await openModel('a.glb', glb(extra)); s.
 const named = s => Object.fromEntries(s.springs.map(g => [g.kind, g.chains.map(c => c.nodes.map(i => s.doc.json.nodes[i].name).join('>'))]));
 const HAIR = [['HairRoot', 'Head', [0, .1, 0], false], ['Ponytail1', 'HairRoot', [0, 0, -.1]], ['Ponytail2', 'Ponytail1', [0, -.1, 0]], ['Ponytail2_end', 'Ponytail2', [0, -.1, 0], false], ['Bangs1', 'HairRoot', [0, 0, .1]], ['Bangs2', 'Bangs1', [0, -.05, 0]]];
 
-test('揺れるボーンを種類ごとに検出し、束ね役・補助ボーン・ウェイトのない枝を除く', async () => {
+test('揺れるノードを種類ごとに検出し、束ね役・補助ノード・ウェイトのない枝を除く', async () => {
   const s = await open([...HAIR, ['Skirt_L1', 'Hips', [.1, 0, 0]], ['Skirt_L2', 'Skirt_L1', [0, -.2, 0]], ['LeftArmTwist', 'LeftArm', [.1, 0, 0]], ['CatTail', 'Hips', [0, 0, -.1]], ['LeftEar', 'Head', [.1, .1, 0]], ['Gear', 'Spine', [0, 0, -.1]], ['HairDummy', 'Head', [0, .2, 0], false]]);
   assert.deepEqual(named(s), { skirt: ['Skirt_L1>Skirt_L2'], hair: ['Ponytail1>Ponytail2>Ponytail2_end', 'Bangs1>Bangs2'], ear: ['LeftEar'], tail: ['CatTail'], other: ['Gear'] });
   assert.equal(s.springs.find(g => g.kind === 'other').on, false); assert.deepEqual(check(s).errors, []);

@@ -17,8 +17,8 @@ export const KINDS = [
 export const kindOf = names => KINDS.find(k => names.some(n => k[2].test(n)));
 // 設定値を変える。読み込んだ VRM の joint ごとの値も、同じ値にそろえる
 export function setParam(g, k, v) { g[k] = v; for (const c of g.chains ?? []) c.joints?.slice(0, -1).forEach(j => { j[k] = v; }); }
-const HELPER = /twist|roll|(^|[^a-z])ik([^a-z]|$)|捩|metacarpal/i; // 補助ボーンは候補にしない
-const TAIL_LENGTH = 0.07; // 末端のボーンも揺らすために足す空ノードまでの距離（VRM 0.x の挙動に合わせた 7cm）
+const HELPER = /twist|roll|(^|[^a-z])ik([^a-z]|$)|捩|metacarpal/i; // 補助ノードは候補にしない
+const TAIL_LENGTH = 0.07; // 末端のノードも揺らすために足す空ノードまでの距離（VRM 0.x の挙動に合わせた 7cm）
 
 function weightedNodes(doc) {
   const { json } = doc, out = new Set();
@@ -37,7 +37,7 @@ export function autoSprings(doc, map) {
   const { json } = doc, human = new Set(Object.values(map)), weighted = weightedNodes(doc), parent = parentMap(json);
   if (map.hips === undefined) return [];
   const kids = i => (json.nodes[i].children ?? []).filter(c => json.nodes[c].mesh === undefined);
-  const memo = new Map(), info = i => { // 子孫に人型ボーンやウェイトがあるか、先までの深さ
+  const memo = new Map(), info = i => { // 子孫にボーンやウェイトがあるか、先までの深さ
     if (!memo.has(i)) { const k = kids(i).map(info); memo.set(i, { human: human.has(i) || k.some(x => x.human), weight: weighted.has(i) || k.some(x => x.weight), depth: 1 + Math.max(0, ...k.map(x => x.depth)) }); }
     return memo.get(i);
   };
@@ -75,7 +75,7 @@ export function checkSprings(json, map, springs) {
   const human = new Set(Object.values(map)), errors = [];
   for (const g of springs) {
     const bad = activeChains([g]).flatMap(c => c.nodes).find(i => human.has(i));
-    if (bad !== undefined) errors.push(`揺れもの「${g.label}」に、人型として割り当てたノード（${json.nodes[bad].name ?? bad}）が含まれています。「揺れ」タブで外すか、自動でやり直してください`);
+    if (bad !== undefined) errors.push(`揺れもの「${g.label}」に、ボーンに割り当てたノード（${json.nodes[bad].name ?? bad}）が含まれています。「揺れ」タブで外すか、自動でやり直してください`);
   }
   return errors;
 }

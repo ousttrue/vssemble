@@ -67,7 +67,7 @@ function migrateLookAt(src) {
   return { type, ...(src.firstPersonBoneOffset && { offsetFromHeadBone: unity(src.firstPersonBoneOffset) }), rangeMapHorizontalInner: range('lookAtHorizontalInner'), rangeMapHorizontalOuter: range('lookAtHorizontalOuter'), rangeMapVerticalDown: range('lookAtVerticalDown'), rangeMapVerticalUp: range('lookAtVerticalUp') };
 }
 
-// 0.x は根元のボーンから下をすべて揺らす。1.0 は枝分かれのない列なので、枝ごとに分ける
+// 0.x は根元のノードから下をすべて揺らす。1.0 は枝分かれのない列なので、枝ごとに分ける
 function migrateSprings(json, src) {
   const colliders = [], ok = i => Number.isInteger(i) && json.nodes[i] !== undefined;
   const colliderGroups = list(src.colliderGroups).map(g => ({ name: json.nodes[g.node]?.name, colliders: !ok(g.node) ? [] : list(g.colliders).map(c => colliders.push({ node: g.node, shape: { sphere: { offset: unity(c.offset), radius: num(c.radius, 0) } } }) - 1) }));

@@ -33,7 +33,7 @@ test('一部だけ書いた設定は、ほかを自動検出のまま残す', as
 });
 test('見つからない名前や不正な値は、使わずに知らせる', async () => {
   const s = await open(), before = saveSettings(s); applySettings(s, { format: 'vssemble', version: 1, meta: { modification: 'なんでも', allowRedistribution: 'yes' }, bones: { hips: 'なし', 尾: 'Hips' }, springs: { hair: { stiffness: -1, dragForce: 9 }, skirt: { on: true } }, materials: { x: {}, skin: 3 }, expressions: { sad: { morphs: [{ morph: 'Body/zzz' }, null] } }, colliders: { head: { size: '1' } } });
-  assert.deepEqual(saveSettings(s), before); assert.equal(s.warnings.length, 2); assert.match(s.warnings[0], /ボーン「なし」.*揺れもの「skirt」.*素材「x」/); assert.match(s.warnings[1], /meta\.modification/);
+  assert.deepEqual(saveSettings(s), before); assert.equal(s.warnings.length, 2); assert.match(s.warnings[0], /ノード「なし」.*揺れもの「skirt」.*素材「x」/); assert.match(s.warnings[1], /meta\.modification/);
 });
 test('違う形式を理由付きで断り、ファイル名を見分ける', () => {
   assert.throws(() => parseSettings('{'), /JSONとして読めません/); assert.throws(() => parseSettings('{"a":1}'), /形式が違います/); assert.throws(() => parseSettings('null'), /形式が違います/); assert.throws(() => parseSettings('{"format":"vssemble","version":2}'), /版（2）/);

@@ -15,7 +15,7 @@ export class SpringSim {
       const prev = old?.joints.get(head); this.joints.set(head, { ...joints[i], hits: colliderGroups.flatMap(g => ext.colliderGroups[g].colliders.map(c => this.colliders[c])), offset: M.position(m), current: prev?.current, prev: prev?.prev });
     }
   }
-  // コライダーを置く。world は揺れを加える前の行列（コライダーは人型ボーンに付くので、揺れの影響を受けない）
+  // コライダーを置く。world は揺れを加える前の行列（コライダーはボーンのノードに付くので、揺れの影響を受けない）
   place(world) { for (const c of this.colliders) { c.a = M.point(world[c.node], c.offset); c.b = c.tail && M.point(world[c.node], c.tail); } }
   // rest は「揺れた親のワールド行列 × 自身の初期姿勢」。揺れを加えたワールド行列を返す。親から順に呼ぶこと。dt が 0 なら時間を進めない
   apply(node, rest, dt) {

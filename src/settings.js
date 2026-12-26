@@ -65,7 +65,7 @@ export function applySettings(state, s) {
 
   if (s.bones) {
     const map = {}, removed = new Set();
-    for (const [k, v] of entries(s.bones)) { if (!BONES.some(b => b.name === k)) { invalid.push(`bones.${k}`); continue; } if (v === null) { removed.add(k); continue; } const i = text(v) ? node.index(v) : undefined; if (i === undefined) missing.push(`ボーン「${v}」`); else map[k] = i; }
+    for (const [k, v] of entries(s.bones)) { if (!BONES.some(b => b.name === k)) { invalid.push(`bones.${k}`); continue; } if (v === null) { removed.add(k); continue; } const i = text(v) ? node.index(v) : undefined; if (i === undefined) missing.push(`ノード「${v}」`); else map[k] = i; }
     const used = new Set(Object.values(map)); for (const [k, i] of Object.entries(state.map)) if (map[k] === undefined && !removed.has(k) && !used.has(i)) map[k] = i;
     state.map = map; state.lookAt = defaultLookAt(map);
   }
@@ -83,7 +83,7 @@ export function applySettings(state, s) {
     state.expressions[k] = e;
   }
 
-  // 検出はやり直し、種類ごとの値と「揺らさない」指定だけを反映する。モデルに増えたボーンは揺れる
+  // 検出はやり直し、種類ごとの値と「揺らさない」指定だけを反映する。モデルに増えたノードは揺れる
   if (s.bones || s.tpose || s.springs) state.springs = autoSprings(state.doc, state.map);
   for (const [k, v] of entries(s.springs)) {
     const g = state.springs.find(x => x.kind === k), src = obj(v); if (!g) { missing.push(`揺れもの「${k}」`); continue; }

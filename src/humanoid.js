@@ -31,7 +31,7 @@ const LIMB = { shoulder: 'Shoulder', clavicle: 'Shoulder', collar: 'Shoulder', u
 
 export function autoMap(json) {
   const map = {}, parent = parentMap(json), jointSet = new Set((json.skins ?? []).flatMap(s => s.joints));
-  // スキンのボーンとその祖先だけを候補にする
+  // スキンのジョイントとその祖先だけを候補にする
   const cand = new Set(); for (let j of jointSet) while (j >= 0) { cand.add(j); j = parent[j]; }
   const list = [...(cand.size ? cand : json.nodes.keys())].filter(i => json.nodes[i].mesh === undefined).sort((a, b) => a - b).map(i => ({ i, ...parse(json.nodes[i].name ?? '') }));
   const set = (b, i) => { if (b && map[b] === undefined && !Object.values(map).includes(i)) map[b] = i; };

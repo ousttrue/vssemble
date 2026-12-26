@@ -22,7 +22,7 @@ export function check(state) {
   if (!meta.name.trim()) errors.push('アバター名を入力してください');
   if (!lines(meta.authors).length) errors.push('作者名を1人以上入力してください');
   if (meta.otherLicenseUrl && !/^https?:\/\//.test(meta.otherLicenseUrl)) errors.push('その他ライセンスURLは http(s):// で始めてください');
-  if (!doc.json.skins?.length) errors.push('スキン（ボーンに追従するメッシュ）がありません');
+  if (!doc.json.skins?.length) errors.push('スキン（ジョイントに追従するメッシュ）がありません');
   const p = inspectPose(doc.json, map);
   if (p.backward) errors.push('モデルが後ろ（-Z）を向いています。「姿勢を補正」を押してください');
   if (p.sideways) errors.push('モデルが横を向いているか、左右のボーンが正しくありません');

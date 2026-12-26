@@ -1,4 +1,4 @@
-// 解析済みFBX → glTF 2.0（メートル・Y-up・右手系）。スケールは頂点とボーン位置へ焼き込む。
+// 解析済みFBX → glTF 2.0（メートル・Y-up・右手系）。スケールは頂点とノード位置へ焼き込む。
 import { child, value, cleanName, properties } from './fbx.js';
 import { BinWriter } from './glb.js';
 import * as M from './math.js';
@@ -107,7 +107,7 @@ export function fbxToGltf({ roots, version }) {
     const cps = value(geo, 'Vertices'), pvi = value(geo, 'PolygonVertexIndex'); if (!cps?.length || !pvi?.length) continue;
     // スキン
     const skinId = childrenOf(gid, 'Deformer', 'Skin')[0]?.id;
-    const clusters = skinId ? childrenOf(skinId, 'Deformer', 'Cluster').map(c => ({ o: objects.get(c.id), bone: childrenOf(c.id, 'Model')[0]?.id })).filter(c => nodeOf.has(c.bone) && value(c.o, 'Transform') && value(c.o, 'TransformLink')) : [];
+    const clusters = skinId ? childrenOf(skinId, 'Deformer', 'Cluster').map(c => ({ o: objects.get(c.id), joint: childrenOf(c.id, 'Model')[0]?.id })).filter(c => nodeOf.has(c.joint) && value(c.o, 'Transform') && value(c.o, 'TransformLink')) : [];
     let B, skin, influence;
     if (clusters.length) {
       const c0 = clusters.find(c => value(c.o, 'Indexes')?.length) ?? clusters[0];
@@ -115,12 +115,12 @@ export function fbxToGltf({ roots, version }) {
       B = M.mulAll(rootM, [...value(c0.o, 'TransformLink')], [...value(c0.o, 'Transform')], geoM);
       const Bi = M.invert(B), joints = [], ibm = []; influence = Array.from({ length: cps.length / 3 }, () => []);
       for (const c of clusters) {
-        const n = nodeOf.get(c.bone); if (joints.includes(n)) continue;
+        const n = nodeOf.get(c.joint); if (joints.includes(n)) continue;
         const j = joints.push(n) - 1; ibm.push(...M.mulAll(M.invert(rigid[n]), world[n], [...value(c.o, 'Transform')], geoM, Bi).map((v, k) => k % 4 === 3 ? (k === 15 ? 1 : 0) : v));
         const ix = value(c.o, 'Indexes') ?? [], wt = value(c.o, 'Weights') ?? [];
         ix.forEach((v, k) => { if (wt[k] > 0) influence[v]?.push([j, wt[k]]); });
       }
-      const loose = influence.filter(x => !x.length).length; if (loose) warnings.push(`${cleanName(objects.get(owner.id).props[1])}: ウェイトのない頂点が${loose}個あり、先頭のボーンに割り当てました`);
+      const loose = influence.filter(x => !x.length).length; if (loose) warnings.push(`${cleanName(objects.get(owner.id).props[1])}: ウェイトのない頂点が${loose}個あり、先頭のジョイントに割り当てました`);
       json.skins ??= []; skin = json.skins.push({ joints, inverseBindMatrices: w.accessor(new Float32Array(ibm), 'MAT4') }) - 1;
     } else B = M.mulAll(M.invert(rigid[ni]), world[ni], geoM);
     const flip = M.det3(B) < 0, NM = M.invert(B), nrm = ([x, y, z]) => M.norm([NM[0]*x+NM[1]*y+NM[2]*z, NM[4]*x+NM[5]*y+NM[6]*z, NM[8]*x+NM[9]*y+NM[10]*z]);
