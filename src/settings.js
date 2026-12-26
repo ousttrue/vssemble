@@ -2,6 +2,7 @@
 import { msg, part } from './i18n.js';
 import { BONES, autoMap } from './humanoid.js';
 import { PRESETS, listMorphs, newExpression } from './expressions.js';
+import { COLOR_TYPES } from './material-binds.js';
 import { autoSprings } from './springs.js';
 import { autoColliders } from './colliders.js';
 import { LOOK, slots } from './mtoon.js';
@@ -45,7 +46,7 @@ export function saveSettings(state) {
     format: 'vssemble', version: VERSION, tpose: !!state.tpose, meta: Object.fromEntries(Object.keys(defaultMeta()).map(k => [k, state.meta[k]])), ...(state.thumbnail.file && { thumbnail: state.thumbnail.captured ? toDataUrl(state.thumbnail.bytes) : state.thumbnail.file }), bones, lookAt: { type: state.lookAt.type, horizontal: state.lookAt.horizontal, vertical: state.lookAt.vertical, horizontalInput: state.lookAt.horizontalInput, verticalInput: state.lookAt.verticalInput, ...(state.lookAt.offset && { offset: state.lookAt.offset }) },
     ...(state.splits.length && { splitMorphs: state.splits.map(s => morph.key(s)) }), // 左右に分けた元のモーフ。分けたモーフは、適用するときに作り直す
     ...(state.baked.length && { bakedMorphs: state.baked.map(b => ({ morph: morph.key(b), weight: b.weight })) }), // 形を固定したモーフ
-    expressions: Object.fromEntries(Object.entries(state.expressions).map(([k, e]) => [k, { ...(e.custom && { custom: true }), morphs: e.binds.map(b => ({ morph: morph.key(b), weight: b.weight })), isBinary: e.isBinary, ...Object.fromEntries(OVERRIDES.map(o => [o, e[o]])) }])),
+    expressions: Object.fromEntries(Object.entries(state.expressions).map(([k, e]) => [k, { ...(e.custom && { custom: true }), morphs: e.binds.map(b => ({ morph: morph.key(b), weight: b.weight })), ...(e.colorBinds.length && { materialColors: e.colorBinds.map(b => ({ material: mat.key(b.material), type: b.type, value: b.targetValue })) }), ...(e.uvBinds.length && { textureTransforms: e.uvBinds.map(b => ({ material: mat.key(b.material), scale: b.scale, offset: b.offset })) }), isBinary: e.isBinary, ...Object.fromEntries(OVERRIDES.map(o => [o, e[o]])) }])),
     springs: Object.fromEntries(state.springs.map(g => [g.kind, { on: g.on, ...Object.fromEntries(Object.keys(SPRING).map(k => [k, g[k]])), collide: g.collide, off: g.chains.filter(c => !c.on).map(c => node.key(c.nodes[0])) }])),
     colliders: Object.fromEntries(state.colliders.map(({ part, on, size }) => [part, { on, size }])),
     materials: Object.fromEntries(state.materials.map((m, i) => [mat.key(i), { shading: m.shading, shade: m.shade, alphaMode: m.alphaMode, doubleSided: m.doubleSided, look: m.look, ...(m.file && { texture: m.file }), ...(m.maps.normal.file && { normalTexture: m.maps.normal.file }), ...(m.maps.glow.file && { glowTexture: m.maps.glow.file }) }])),
@@ -86,6 +87,9 @@ export function applySettings(state, s) {
   for (const [k, v] of entries(s.expressions)) {
     const src = obj(v), preset = PRESETS.some(p => p[0] === k), e = { ...newExpression(), ...(!preset && { custom: true }) };
     for (const m of Array.isArray(src.morphs) ? src.morphs : []) { const hit = morph.find(m?.morph); if (!hit) missing.push(part`モーフ「${m?.morph}」`); else e.binds.push({ node: hit.node, index: hit.index, weight: within(0, 1)(m.weight) ? m.weight : 1 }); }
+    const pair = v => Array.isArray(v) && v.length === 2 && v.every(within(-100, 100)), onMaterial = (list, ok, add) => { for (const b of Array.isArray(src[list]) ? src[list] : []) { const material = mat.index(b?.material); if (material === undefined) missing.push(part`素材「${b?.material}」`); else if (!ok(b)) invalid.push(`expressions.${k}.${list}`); else add(material, b); } };
+    onMaterial('materialColors', b => Object.hasOwn(COLOR_TYPES, b.type) && Array.isArray(b.value) && b.value.length === 4 && b.value.every(within(0, 1)), (material, b) => e.colorBinds.push({ material, type: b.type, targetValue: [...b.value] }));
+    onMaterial('textureTransforms', b => pair(b.scale) && pair(b.offset), (material, b) => e.uvBinds.push({ material, scale: [...b.scale], offset: [...b.offset] }));
     take(e, src, 'isBinary', bool, `expressions.${k}`); for (const o of OVERRIDES) take(e, src, o, oneOf('none', 'block', 'blend'), `expressions.${k}`);
     state.expressions[k] = e;
   }

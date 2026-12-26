@@ -7,6 +7,7 @@ import { inspectPose, worldMatrices } from './pose.js';
 import { buildSprings, checkSprings } from './springs.js';
 import { readLook, slots, writeLook } from './mtoon.js';
 import { applyBake } from './bake.js';
+import { isFilled } from './expressions.js';
 import * as M from './math.js';
 
 export const LICENSE_URL = 'https://vrm.dev/licenses/1.0/';
@@ -33,7 +34,7 @@ export function check(state) {
   state.materials.forEach((mat, i) => { for (const m of mat.shading === 'unlit' ? [mat] : slots(mat)) if (m.file && !m.bytes) warnings.push(msg`テクスチャ「${m.file}」が未読み込みです（${doc.json.materials[i].name}）`); });
   if (state.thumbnail?.file && !state.thumbnail.bytes) warnings.push(msg`サムネイル「${state.thumbnail.file}」が未読み込みです`);
   if (doc.json.nodes.some(n => n.scale?.some(v => Math.abs(v - 1) > 1e-3))) warnings.push(msg('スケールの付いたノードがあります。アプリによって揺れや視線がずれることがあります'));
-  if (!Object.values(state.expressions).some(e => e.binds.length || e.extra)) warnings.push(msg('表情が1つも割り当てられていません'));
+  if (!Object.values(state.expressions).some(isFilled)) warnings.push(msg('表情が1つも割り当てられていません'));
   return { errors, warnings, pose: p };
 }
 
@@ -88,9 +89,9 @@ export function compose({ doc, map, expressions, springs, colliders, meta, lookA
     if (thumb === undefined || json.textures?.some(t => t.source === thumb)) thumb = json.images.length; json.images[thumb] = { name: 'thumbnail', mimeType, bufferView: w.view(thumbnail.bytes) };
   }
   // 表情
-  const expr = e => ({ ...(e.binds.length && { morphTargetBinds: e.binds.map(b => ({ node: b.node, index: b.index, weight: b.weight })) }), ...e.extra, isBinary: e.isBinary, overrideBlink: e.overrideBlink, overrideLookAt: e.overrideLookAt, overrideMouth: e.overrideMouth });
+  const expr = e => ({ ...(e.binds.length && { morphTargetBinds: e.binds.map(b => ({ node: b.node, index: b.index, weight: b.weight })) }), ...(e.colorBinds.length && { materialColorBinds: structuredClone(e.colorBinds) }), ...(e.uvBinds.length && { textureTransformBinds: structuredClone(e.uvBinds) }), isBinary: e.isBinary, overrideBlink: e.overrideBlink, overrideLookAt: e.overrideLookAt, overrideMouth: e.overrideMouth });
   const preset = {}, custom = {};
-  for (const [k, e] of Object.entries(expressions)) if (e.custom) custom[k] = expr(e); else if (e.binds.length || e.extra) preset[k] = expr(e);
+  for (const [k, e] of Object.entries(expressions)) if (e.custom) custom[k] = expr(e); else if (isFilled(e)) preset[k] = expr(e);
   const wm = worldMatrices(json);
   const items = k => meta.raw?.[k]?.text === meta[k] ? meta.raw[k].value : lines(meta[k]); // 変えていなければ、読み込んだ配列をそのまま使う
   const text = {}; for (const k of ['version', 'copyrightInformation', 'contactInformation', 'thirdPartyLicenses', 'otherLicenseUrl']) if (meta[k]?.trim()) text[k] = meta[k].trim();

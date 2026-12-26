@@ -1,7 +1,7 @@
 // 両目を閉じるモーフを左右に分け、片目ずつのモーフを作る。左と右を足すと、元のモーフと同じ動きになる
 import { msg } from './i18n.js';
 import { BinWriter, readAccessor } from './glb.js';
-import { listMorphs } from './expressions.js';
+import { isFilled, listMorphs } from './expressions.js';
 import { worldMatrices } from './pose.js';
 import * as M from './math.js';
 
@@ -45,7 +45,7 @@ export function splitMorph(state, { node, index }, { prims } = measure(state.doc
   for (const o of [mesh, ...json.nodes.filter(n => n.mesh === mi)]) if (o.weights) o.weights = [...o.weights, 0, 0];
   doc.bin = w.finish().bin; const split = { node, index, left: first, right: first + 1 }; state.splits.push(split); return split;
 }
-export const missingWinks = ({ expressions: e }) => e.blink?.binds.length ? ['blinkLeft', 'blinkRight'].filter(k => !e[k]?.binds.length && !e[k]?.extra) : [];
+export const missingWinks = ({ expressions: e }) => e.blink?.binds.length ? ['blinkLeft', 'blinkRight'].filter(k => !isFilled(e[k])) : [];
 // 「両目」のモーフから、割り当てのない「左目」「右目」を作る。作った表情の名前を返す
 export function splitBlink(state) {
   const { expressions } = state, names = missingWinks(state), out = { blinkLeft: [], blinkRight: [] }, parts = expressions.blink.binds.map(b => ({ b, m: measure(state.doc, state.map, b.node, b.index) })).filter(x => x.m.share !== null);

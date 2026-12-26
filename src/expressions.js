@@ -46,4 +46,7 @@ export function autoExpressions(doc) {
   for (const k of ['happy', 'relaxed']) if (out[k].binds.some(b => /eye.*(smile|joy)|笑|なごみ|和み/i.test(morphs.find(m => m.node === b.node && m.index === b.index).name))) out[k].overrideBlink = 'block';
   return out;
 }
-export const newExpression = () => ({ binds: [], isBinary: false, overrideBlink: 'none', overrideLookAt: 'none', overrideMouth: 'none' });
+// 何か割り当てられているか
+export const isFilled = e => !!e && (e.binds.length > 0 || e.colorBinds.length > 0 || e.uvBinds.length > 0);
+// binds はモーフ、colorBinds と uvBinds は素材の色とテクスチャの位置（material-binds.js）
+export const newExpression = () => ({ binds: [], colorBinds: [], uvBinds: [], isBinary: false, overrideBlink: 'none', overrideLookAt: 'none', overrideMouth: 'none' });

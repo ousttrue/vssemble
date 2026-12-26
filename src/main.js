@@ -3,11 +3,12 @@ import { openModel, attachTexture } from './project.js';
 import { toImage } from './tga.js';
 import { check, buildVrm, compose, imageMime } from './vrm.js';
 import { BONES, autoMap, boneDef } from './humanoid.js';
-import { PRESETS, listMorphs, morphBinds, newExpression, autoExpressions } from './expressions.js';
+import { PRESETS, isFilled, listMorphs, morphBinds, newExpression, autoExpressions } from './expressions.js';
 import { autoSprings, activeChains, setParam, springLabel } from './springs.js';
 import { autoColliders } from './colliders.js';
 import { saveSettings, parseSettings, applySettings, settingsName, isSettings, pickSettings, CAPTURED } from './settings.js';
 import { toHex, fromHex, shareLook, sharesLook, slots } from './mtoon.js';
+import { COLOR_TYPES, colorOf, hasTexture, materialEffects, transformOf, usableTypes } from './material-binds.js';
 import { listMaterials } from './materials.js';
 import { listNodes } from './nodes.js';
 import { boneSpans } from './bones.js';
@@ -59,7 +60,7 @@ async function open(f) {
     if (config) try { applySettings(next, parseSettings(await config.text())); next.settings = config.name; } catch (e) { next.warnings.push(msg`${config.name}: ${recall(e.message)}`); }
     else if (settings.length) next.warnings.push(msg`差分ファイルの名前か場所がモデルと合わないため、使いませんでした（同じフォルダの ${settingsName(f.name)} か vssemble.json を使います）`);
     next.lookAt.initial = next.lookAt.offset; state = next; gaze = { yaw: 0, pitch: 0, follow: false }; armDown = 0; active = null; tab = 'humanoid'; lastTab = { ...FIRST }; muscles.clear(); opened.clear();
-    viewer ??= new Viewer($('#view')); viewer.weights = []; viewer.rotations = new Map(); viewer.swing = null; $('#arms').value = 0;
+    viewer ??= new Viewer($('#view')); viewer.weights = []; viewer.effects = []; viewer.rotations = new Map(); viewer.swing = null; $('#arms').value = 0;
     await linkTextures(); document.body.classList.add('loaded'); await refresh(true); renderPanel();
   } finally { document.body.classList.remove('busy'); }
 }
@@ -106,16 +107,17 @@ const presetLabel = k => { const p = PRESETS.find(p => p[0] === k); return p ? t
 function preview(name) { active = name; showFace(); }
 const lookNow = () => lookAtOf(state.doc.json, state.map, state.lookAt), looking = () => gaze.yaw || gaze.pitch;
 function showFace() {
-  viewer.setWeights(state.expressions[active]?.binds ?? (looking() && state.lookAt.type === 'expression' ? lookBinds(state.expressions, lookWeights(lookNow(), gaze.yaw, gaze.pitch)) : []));
+  const on = state.expressions[active] ? { [active]: 1 } : looking() && state.lookAt.type === 'expression' ? lookWeights(lookNow(), gaze.yaw, gaze.pitch) : {};
+  viewer.setWeights(lookBinds(state.expressions, on), materialEffects(state.expressions, on));
 }
 function gazeText() {
   const { map, expressions } = state, bone = state.lookAt.type === 'bone';
   if (bone && (map.leftEye === undefined || map.rightEye === undefined)) return tr('「ヒューマノイド」タブで左右の目を割り当てると動きます。');
-  if (!bone && !LOOKS.some(k => expressions[k]?.binds.length)) return tr('「表情」タブの「視線」にモーフを割り当てると動きます。');
+  if (!bone && !LOOKS.some(k => isFilled(expressions[k]))) return tr('「表情」タブの「視線」にモーフか素材を割り当てると動きます。');
   if (!looking()) return tr('正面を見ています。');
   const look = lookNow(), dir = (v, a, b) => `${!v ? '' : v > 0 ? a + ' ' : b + ' '}${Math.abs(v).toFixed(1)}°`, name = presetLabel;
   if (bone) { const a = eyeAngles(look, gaze.yaw, gaze.pitch); return [[tr('左目'), a.leftEye], [tr('右目'), a.rightEye]].map(([t, x]) => tr`${t}：左右 ${dir(x.yaw, tr('左'), tr('右'))}、上下 ${dir(x.pitch, tr('下'), tr('上'))}`).join(' / '); }
-  return Object.entries(lookWeights(look, gaze.yaw, gaze.pitch)).map(([k, w]) => `${name(k)} ${w.toFixed(2)}${expressions[k]?.binds.length ? '' : tr('（モーフなし）')}`).join(' / ');
+  return Object.entries(lookWeights(look, gaze.yaw, gaze.pitch)).map(([k, w]) => `${name(k)} ${w.toFixed(2)}${isFilled(expressions[k]) ? '' : tr('（割り当てなし）')}`).join(' / ');
 }
 function gazePanel() {
   const { json } = state.doc, { map, lookAt } = state, eyes = map.leftEye !== undefined && map.rightEye !== undefined;
@@ -211,22 +213,36 @@ const panels = {
       h('div', { className: 'head' }, h('h2', {}, tr('ボーンの割り当て')), h('button', { className: 'quiet', onclick: () => { state.map = autoMap(state.doc.json); viewer.highlight = -1; refit(); refresh(); renderPanel(); } }, tr('自動でやり直す'))), h('p', { className: 'sub' }, tr('head になるノードを選びます。下の行は tail と長さで、tail は次のボーンの head から自動で決まります。項目を選ぶと、head から tail までがプレビューで赤く表示されます。')), groups];
   },
   expressions() {
-    const morphs = listMorphs(state.doc.json); if (!morphs.length) return [h('h2', {}, tr('表情')), h('p', {}, tr('このモデルにはモーフがないため、表情を設定できません。'))];
+    const morphs = listMorphs(state.doc.json), mats = compose(state).json.materials ?? []; if (!morphs.length && !mats.length) return [h('h2', {}, tr('表情')), h('p', {}, tr('このモデルにはモーフも素材もないため、表情を設定できません。'))];
     const id = m => `${m.node}:${m.index}`, multi = new Set(morphs.map(m => m.node)).size > 1, label = m => multi ? tr`${m.name}（${m.mesh}）` : m.name;
     const names = Object.keys(state.expressions), cur = active && state.expressions[active] ? active : names[0]; if (cur !== active) preview(cur);
     const e = state.expressions[cur], info = PRESETS.find(p => p[0] === cur), show = () => { showFace(); status(); };
-    const chips = g => h('div', { className: 'chips' }, h('span', {}, tr(g)), h('div', {}, names.filter(n => g === '追加' ? state.expressions[n].custom : PRESETS.find(p => p[0] === n)?.[2] === g).map(n => h('button', { className: (n === cur ? 'on' : '') + (state.expressions[n].binds.length || state.expressions[n].extra ? '' : ' empty'), 'aria-pressed': String(n === cur), title: n, onclick: () => { preview(n); renderPanel(); } }, presetLabel(n)))));
+    const chips = g => h('div', { className: 'chips' }, h('span', {}, tr(g)), h('div', {}, names.filter(n => g === '追加' ? state.expressions[n].custom : PRESETS.find(p => p[0] === n)?.[2] === g).map(n => h('button', { className: (n === cur ? 'on' : '') + (isFilled(state.expressions[n]) ? '' : ' empty'), 'aria-pressed': String(n === cur), title: n, onclick: () => { preview(n); renderPanel(); } }, presetLabel(n)))));
     const ov = (k, t) => field(t, select([['none', tr('抑制しない')], ['block', tr('止める')], ['blend', tr('弱める')]], e[k], v => { e[k] = v; show(); }));
     const lack = missingWinks(state).map(presetLabel), split = lack.length > 0 && h('section', { className: 'card' }, h('p', { className: 'sub' }, tr`まばたきの「${lack.join(tr('」「'))}」がありません。「両目」のモーフを顔の中心で左右に分けて作れます。`),
       h('button', { onclick: async () => { try { const made = splitBlink(state); notice(''); preview(made[0]); await refresh(); renderPanel(); } catch (x) { fail(x); } } }, tr('モーフの左右分割版を生成')));
+    // 素材の色とテクスチャの位置。mats は編集後の素材で、足したときの初期値と、効くかどうかの判定に使う
+    const matNames = mats.map((m, i) => [String(i), m.name ?? `material_${i}`]), matSelect = (b, more) => select(matNames, String(b.material), v => { b.material = +v; more?.(); show(); renderPanel(); }), labeled = (el, t) => { el.setAttribute('aria-label', t); return el; };
+    const drop = (list, b, t) => h('button', { className: 'quiet', 'aria-label': t, onclick: () => { list.splice(list.indexOf(b), 1); show(); renderPanel(); } }, tr('外す')), note = t => t && h('p', { className: 'sub' }, t);
+    const colorBind = b => { const hex = toHex(b.targetValue.slice(0, 3).map(v => Math.max(0, Math.min(1, v)))), m = mats[b.material], out = h('output', {}, b.targetValue[3].toFixed(2)), works = usableTypes(m).includes(b.type);
+      return h('div', { className: 'change' }, h('div', { className: 'pair' }, labeled(matSelect(b), tr('素材')), labeled(select(Object.entries(COLOR_TYPES).filter(([k]) => k === b.type || usableTypes(m).includes(k)).map(([k, t]) => [k, tr(t.label)]), b.type, v => { b.type = v; b.targetValue = colorOf(m, v); show(); renderPanel(); }), tr('変える色')), drop(e.colorBinds, b, tr('色の変化を外す'))),
+        field(tr('変えた後の色'), h('input', { type: 'color', value: hex, oninput: ev => { b.targetValue.splice(0, 3, ...fromHex(ev.target.value)); show(); } })),
+        b.type === 'color' && h('div', { className: 'slide' }, h('span', {}, tr('不透明度')), h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: b.targetValue[3], 'aria-label': tr('不透明度'), oninput: ev => { b.targetValue[3] = +ev.target.value; out.textContent = b.targetValue[3].toFixed(2); show(); } }), out),
+        note(!works ? tr('この素材の見た目の設定では、この色は使われません。') : b.type === 'color' && b.targetValue[3] < 1 && (m.alphaMode ?? 'OPAQUE') === 'OPAQUE' && tr('不透明度を効かせるには、「素材」タブでこの素材の「透明」を「半透明」にしてください。'))); };
+    const uvBind = b => { const axis = (k, i, t, min, max) => { const set = v => { b[k][i] = v; show(); }, num = h('input', { type: 'number', step: 'any', value: +b[k][i].toFixed(6), 'aria-label': t, oninput: ev => { const v = ev.target.valueAsNumber; if (Number.isFinite(v) && Math.abs(v) <= 100) { range.value = v; set(v); } } }), range = h('input', { type: 'range', min, max, step: 0.005, value: b[k][i], 'aria-label': t, oninput: ev => { num.value = +ev.target.value; set(+ev.target.value); } }); return h('div', { className: 'slide uv' }, h('span', {}, t), range, num); };
+      return h('div', { className: 'change' }, h('div', { className: 'pair one' }, labeled(matSelect(b), tr('素材')), drop(e.uvBinds, b, tr('テクスチャの変化を外す'))), axis('offset', 0, tr('横の位置'), -1, 1), axis('offset', 1, tr('縦の位置'), -1, 1), axis('scale', 0, tr('横の範囲'), 0, 2), axis('scale', 1, tr('縦の範囲'), 0, 2), note(!hasTexture(mats[b.material]) && tr('この素材にはテクスチャがないため、変化しません。'))); };
+    const addColor = () => { const material = Math.max(0, mats.findIndex((_, i) => !e.colorBinds.some(b => b.material === i))); e.colorBinds.push({ material, type: 'color', targetValue: colorOf(mats[material], 'color') }); show(); renderPanel(); };
+    const addUv = () => { const free = i => !e.uvBinds.some(b => b.material === i), at = mats.findIndex((m, i) => free(i) && hasTexture(m)), material = Math.max(0, at); e.uvBinds.push({ material, ...transformOf(mats[material]) }); show(); renderPanel(); };
     const nameInput = h('input', { placeholder: tr('新しい表情の名前'), 'aria-label': tr('新しい表情の名前') });
     return [h('div', { className: 'head' }, h('h2', {}, tr('表情')), h('button', { className: 'quiet', onclick: () => { state.expressions = autoExpressions(state.doc); preview('happy'); status(); renderPanel(); } }, tr('自動でやり直す'))),
       ['感情', '口', 'まばたき', '視線', 'その他'].map(chips), names.some(n => state.expressions[n].custom) && chips('追加'), split,
       h('form', { className: 'add', onsubmit: ev => { ev.preventDefault(); const n = nameInput.value.trim(); if (!n) return; if (state.expressions[n]) return notice(msg('同じ名前の表情があります。')); notice(''); state.expressions[n] = { ...newExpression(), custom: true }; preview(n); renderPanel(); } }, nameInput, h('button', { className: 'quiet' }, tr('追加'))),
       h('section', { className: 'card' }, h('div', { className: 'head' }, h('h3', {}, `${info ? `${info[2] === 'その他' ? '' : tr(info[2]) + tr('：')}${tr(info[1])}` : cur}`), info ? h('code', {}, cur) : h('button', { className: 'quiet', onclick: () => { delete state.expressions[cur]; preview('happy'); renderPanel(); } }, tr('この表情を削除'))),
-        e.extra && h('p', { className: 'sub' }, tr('元のVRMの、色やテクスチャを変える設定を引き継ぎます（プレビューには表示されません）。')), !e.binds.length && !e.extra && h('p', { className: 'sub' }, tr('モーフが割り当てられていません。空のプリセットは書き出されません。')),
+        !isFilled(e) && h('p', { className: 'sub' }, tr('何も割り当てられていません。空のプリセットは書き出されません。')),
         e.binds.map((b, i) => { const out = h('output', {}, b.weight.toFixed(2)); return h('div', { className: 'bind' }, select(morphs.map(m => [id(m), label(m)]), id(b), v => { [b.node, b.index] = v.split(':').map(Number); show(); }), h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: b.weight, 'aria-label': tr('ウェイト'), oninput: ev => { b.weight = +ev.target.value; out.textContent = b.weight.toFixed(2); show(); } }), out, h('button', { className: 'quiet', 'aria-label': tr('モーフを外す'), onclick: () => { e.binds.splice(i, 1); show(); renderPanel(); } }, tr('外す'))); }),
-        h('button', { onclick: () => { const m = morphs.find(m => !e.binds.some(b => id(b) === id(m))); if (m) e.binds.push({ node: m.node, index: m.index, weight: 1 }); show(); renderPanel(); } }, tr('モーフを追加')),
+        morphs.length > 0 && h('button', { onclick: () => { const m = morphs.find(m => !e.binds.some(b => id(b) === id(m))); if (m) e.binds.push({ node: m.node, index: m.index, weight: 1 }); show(); renderPanel(); } }, tr('モーフを追加')),
+        mats.length > 0 && [h('h4', {}, tr('素材の色')), e.colorBinds.map(colorBind), h('button', { onclick: addColor }, tr('色の変化を追加')),
+          h('h4', {}, tr('テクスチャの位置')), e.uvBinds.length > 0 && h('p', { className: 'sub' }, tr('画像のどこを貼るかを変えます。横の位置を 0.5 にすると、画像の半分だけ右の絵に切り替わります。縦は + で下の絵です。範囲は 1 でそのまま、0.5 で画像の半分を拡大して貼ります。')), e.uvBinds.map(uvBind), h('button', { onclick: addUv }, tr('テクスチャの変化を追加'))],
         h('details', {}, h('summary', {}, tr('他の動きとの重なり')), ov('overrideBlink', tr('まばたき')), ov('overrideLookAt', tr('視線')), ov('overrideMouth', tr('口の動き')), toggle(tr('オンかオフだけで切り替える'), e.isBinary, v => { e.isBinary = v; show(); }))),];
   },
   gaze: gazePanel,

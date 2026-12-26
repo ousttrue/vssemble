@@ -4,6 +4,7 @@ import * as M from './math.js';
 import { posedWorlds } from './pose.js';
 import { readAccessor } from './glb.js';
 import { readLook } from './mtoon.js';
+import { applyEffects } from './material-binds.js';
 import { SpringSim, STEP, ease, turnAngle } from './spring-sim.js';
 const VS = `#version 300 es
 precision highp float; precision highp sampler2D;
@@ -14,13 +15,13 @@ void main(){ mat4 m = skinned ? B(j.x)*w.x+B(j.y)*w.y+B(j.z)*w.z+B(j.w)*w.w : mo
  float w1=outline>0?width*textureLod(widthTex,uv*uvW.zw+uvW.xy,0.).g:0.; if(outline==1) q.xyz+=d*w1; P=q.xyz; gl_Position=VP*q; // 1 はメートル、2 は画面の高さに対する割合
  if(outline==2){ vec2 e=(mat3(VP)*d).xy*vec2(aspect,1.); gl_Position.xy+=e/max(length(e),1e-5)/vec2(aspect,1.)*2.*w1*gl_Position.w; } }`;
 const FS = `#version 300 es
-precision highp float; precision highp int; in vec3 N, P; in vec2 T, U; out vec4 o; uniform sampler2D tex, glowTex, matcapTex, rimTex, normalTex; uniform vec4 base, uvE, uvR, uvN; uniform vec3 eye, glow, matcap, rim, lineColor; uniform float shade, cutoff, rimPower, rimLift, lineMix, bump; uniform bool unlit, blend; uniform int outline;
+precision highp float; precision highp int; in vec3 N, P; in vec2 T, U; out vec4 o; uniform sampler2D tex, glowTex, matcapTex, rimTex, normalTex; uniform vec4 base, uvE, uvR, uvN; uniform vec3 eye, glow, matcap, rim, lineColor, shade; uniform float cutoff, rimPower, rimLift, lineMix, bump; uniform bool unlit, blend; uniform int outline;
 vec3 lin(vec4 c){ return pow(c.rgb,vec3(2.2)); }
 // 接線がないので、画面上の位置と UV の変化から求める。V は下向きなので、緑の符号を反転する
 vec3 bumped(vec3 n){ vec2 uv=U*uvN.zw+uvN.xy; vec3 q0=dFdx(P), q1=dFdy(P); vec2 s=dFdx(uv), t=dFdy(uv); vec3 a=cross(q1,n), b=cross(n,q0), X=a*s.x+b*t.x, Y=a*s.y+b*t.y; float d=max(dot(X,X),dot(Y,Y));
  vec3 m=texture(normalTex,uv).xyz*2.-1.; m.xy*=vec2(bump,-bump)*(d>0.?inversesqrt(d):0.)*(gl_FrontFacing?1.:-1.); return normalize(X*m.x+Y*m.y+n*m.z); }
 void main(){ vec4 t=texture(tex,T); float a=t.a*base.a; if(a<cutoff) discard; vec3 n=normalize(gl_FrontFacing||outline>0?N:-N); if(bump>0.&&outline==0&&!unlit) n=bumped(n);
- float l=unlit?1.:smoothstep(-.02,.06,dot(n,normalize(vec3(.35,.7,.8)))); vec3 c=lin(t)*base.rgb*mix(shade,1.,l);
+ float l=unlit?1.:smoothstep(-.02,.06,dot(n,normalize(vec3(.35,.7,.8)))); vec3 c=lin(t)*mix(shade,base.rgb,l);
  if(!unlit){ vec3 V=normalize(eye-P), X=normalize(vec3(V.z,0.,-V.x)), Y=cross(V,X); vec3 r=matcap*lin(texture(matcapTex,vec2(dot(X,n),-dot(Y,n))*.495+.5));
   r+=rim*pow(clamp(1.-dot(n,V)+rimLift,0.,1.),max(rimPower,1e-5)); c+=r*lin(texture(rimTex,U*uvR.zw+uvR.xy))+glow*lin(texture(glowTex,U*uvE.zw+uvE.xy)); }
  if(outline>0) c=lineColor*mix(vec3(1.),c,lineMix); o=vec4(pow(clamp(c,0.,1.),vec3(1./2.2)), blend?a:1.); }`;
@@ -38,7 +39,7 @@ export class Viewer {
     gl.vertexAttribI4ui(3, 0, 0, 0, 0); // スキンのないメッシュ用。整数の属性は、既定値の型も合わせないと描画されない
     this.white = this.texture(new Uint8Array([255, 255, 255, 255])); this.lineBuf = gl.createBuffer(); this.lineVao = gl.createVertexArray();
     gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf); for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12); }
-    this.cam = { yaw: 0.35, pitch: 0.06, dist: 3, target: [0, 0.8, 0] }; this.prims = []; this.weights = []; this.rotations = new Map(); this.skeleton = false; this.highlight = -1; this.highlightTail = undefined; this.humanNodes = new Set(); this.springNodes = new Set(); this.shapes = false; this.guide = null;
+    this.cam = { yaw: 0.35, pitch: 0.06, dist: 3, target: [0, 0.8, 0] }; this.prims = []; this.weights = []; this.effects = []; this.materials = []; this.rotations = new Map(); this.skeleton = false; this.highlight = -1; this.highlightTail = undefined; this.humanNodes = new Set(); this.springNodes = new Set(); this.shapes = false; this.guide = null;
     this.controls(); new ResizeObserver(() => this.draw()).observe(canvas);
   }
   texture(px) { const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, px); return t; }
@@ -54,7 +55,7 @@ export class Viewer {
     for (const p of this.prims) { gl.deleteVertexArray(p.vao); p.buffers.forEach(b => gl.deleteBuffer(b)); } this.texs?.forEach(t => gl.deleteTexture(t)); this.skins?.forEach(s => gl.deleteTexture(s.tex));
     this.texs = images.map(im => { if (!im) return this.texture(new Uint8Array([255, 0, 255, 255])); const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); im.close(); return t; });
     this.skins = (json.skins ?? []).map(s => ({ joints: s.joints, ibm: s.inverseBindMatrices === undefined ? null : readAccessor(doc, s.inverseBindMatrices), tex: gl.createTexture() }));
-    this.json = json; this.prims = []; if (this.swing) this.swing.sim = new SpringSim(json, this.swing.sim);
+    this.json = json; this.materials = json.materials ?? []; this.prims = []; if (this.swing) this.swing.sim = new SpringSim(json, this.swing.sim);
     json.nodes.forEach((n, node) => { if (n.mesh === undefined) return; for (const p of json.meshes[n.mesh].primitives) {
       if ((p.mode ?? 4) !== 4) continue;
       const A = p.attributes, P = readAccessor(doc, A.POSITION), vao = gl.createVertexArray(), buffers = []; gl.bindVertexArray(vao);
@@ -63,14 +64,16 @@ export class Viewer {
       if (A.TEXCOORD_0 !== undefined) attr(2, Float32Array.from(readAccessor(doc, A.TEXCOORD_0)), 2);
       const skinned = n.skin !== undefined && A.JOINTS_0 !== undefined; if (skinned) { attr(3, Uint16Array.from(readAccessor(doc, A.JOINTS_0)), 4, true); attr(4, Float32Array.from(readAccessor(doc, A.WEIGHTS_0)), 4); }
       const I = p.indices !== undefined ? Uint32Array.from(readAccessor(doc, p.indices)) : Uint32Array.from({ length: P.length / 3 }, (_, i) => i), ib = gl.createBuffer(); buffers.push(ib); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, I, gl.STATIC_DRAW);
-      this.prims.push({ node, vao, buffers, pb, P, count: I.length, skin: skinned ? n.skin : -1, mat: json.materials?.[p.material] ?? {}, material: p.material, targets: p.targets, cache: new Map(), doc, initial: json.meshes[n.mesh].weights ?? [] });
+      this.prims.push({ node, vao, buffers, pb, P, count: I.length, skin: skinned ? n.skin : -1, mat: {}, material: p.material, targets: p.targets, cache: new Map(), doc, initial: json.meshes[n.mesh].weights ?? [] });
     } });
-    this.update(); if (frame) this.frame(); this.setWeights(this.weights);
+    this.update(); if (frame) this.frame(); this.setWeights(this.weights, this.effects);
   }
   // 材質の数値だけが変わったとき、テクスチャを読み直さずに反映する
-  setMaterials(json) { for (const p of this.prims) p.mat = json.materials?.[p.material] ?? {}; this.draw(); }
-  setWeights(list) {
-    this.weights = list; const gl = this.gl;
+  setMaterials(json) { this.materials = json.materials ?? []; this.tint(); this.draw(); }
+  tint() { const m = applyEffects(this.materials, this.effects); for (const p of this.prims) p.mat = m[p.material] ?? {}; } // 表情による素材の変化を当てる
+  // list はモーフ、effects は素材の変化（material-binds.js の materialEffects）
+  setWeights(list, effects = []) {
+    this.weights = list; this.effects = effects; this.tint(); const gl = this.gl;
     for (const p of this.prims) {
       if (!p.targets) continue; const w = new Map(p.initial.map((v, i) => [i, v]).filter(x => x[1])); for (const b of list) if (b.node === p.node) w.set(b.index, (w.get(b.index) ?? 0) + b.weight);
       const out = p.P.slice(); for (const [i, v] of w) { if (!v || p.targets[i]?.POSITION === undefined) continue; if (!p.cache.has(i)) p.cache.set(i, readAccessor(p.doc, p.targets[i].POSITION)); const d = p.cache.get(i); for (let k = 0; k < d.length; k++) out[k] += d[k] * v; }
@@ -162,7 +165,7 @@ export class Viewer {
       const bind = (unit, t, uv) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t ? this.texs[this.json.textures[t.index]?.source] ?? this.white : this.white); const st = t?.extensions?.KHR_texture_transform; if (uv) gl.uniform4fv(this.u[uv], [...st?.offset ?? [0, 0], ...st?.scale ?? [1, 1]]); }, look = readLook(m);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, p.skin >= 0 ? this.skins[p.skin].tex : this.white); bind(0, t, 'uvst'); bind(2, m.emissiveTexture, 'uvE'); bind(3, mt?.matcapTexture); bind(4, mt?.rimMultiplyTexture, 'uvR'); bind(5, mt?.outlineWidthMultiplyTexture, 'uvW'); bind(6, m.normalTexture, 'uvN'); gl.uniform1f(this.u.bump, m.normalTexture ? m.normalTexture.scale ?? 1 : 0);
       gl.uniform3fv(this.u.glow, look.glowColor.map(v => v * look.glowStrength)); gl.uniform3fv(this.u.matcap, mt?.matcapTexture ? mt.matcapFactor ?? [1, 1, 1] : [0, 0, 0]); gl.uniform3fv(this.u.rim, look.rimColor); gl.uniform1f(this.u.rimPower, look.rimPower); gl.uniform1f(this.u.rimLift, look.rimLift); gl.uniform3fv(this.u.lineColor, look.outlineColor); gl.uniform1f(this.u.lineMix, look.outlineMix); gl.uniform1f(this.u.width, look.outlineWidth);
-      gl.uniform1i(this.u.skinned, p.skin >= 0); gl.uniformMatrix4fv(this.u.model, false, this.world[p.node] ?? M.ident()); gl.uniform4fv(this.u.base, base); gl.uniform1f(this.u.shade, mt ? (Math.max(...mt.shadeColorFactor ?? [1, 1, 1]) / Math.max(...base.slice(0, 3), 1e-6)) : 0.53); gl.uniform1i(this.u.unlit, !mt && !!m.extensions?.KHR_materials_unlit); gl.uniform1i(this.u.blend, blend); gl.uniform1f(this.u.cutoff, m.alphaMode === 'MASK' ? m.alphaCutoff ?? 0.5 : -1);
+      gl.uniform1i(this.u.skinned, p.skin >= 0); gl.uniformMatrix4fv(this.u.model, false, this.world[p.node] ?? M.ident()); gl.uniform4fv(this.u.base, base); gl.uniform3fv(this.u.shade, mt ? mt.shadeColorFactor ?? [1, 1, 1] : base.slice(0, 3).map(v => v * 0.53)); gl.uniform1i(this.u.unlit, !mt && !!m.extensions?.KHR_materials_unlit); gl.uniform1i(this.u.blend, blend); gl.uniform1f(this.u.cutoff, m.alphaMode === 'MASK' ? m.alphaCutoff ?? 0.5 : -1);
       blend ? gl.enable(gl.BLEND) : gl.disable(gl.BLEND); gl.depthMask(!blend || !!mt?.transparentWithZWrite); gl.bindVertexArray(p.vao);
       const line = look.outlineWidth > 0 ? ['none', 'worldCoordinates', 'screenCoordinates'].indexOf(look.outlineMode) : 0; // 輪郭線は、法線の方向に膨らませた裏面。半透明の面が隠れないよう先に描く
       if (line) { gl.uniform1i(this.u.outline, line); gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, 0); gl.cullFace(gl.BACK); }

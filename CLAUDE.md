@@ -66,8 +66,9 @@ Python のサーバーは使わない。
 - モーフで変形した形の固定は `state.baked` に値を持ち、`compose` が `bake.js` の `applyBake` で頂点に書き込む。`state.doc` は元の形のまま。頂点から体の太さなどを見積もる処理には `bakedDoc(state)` を渡す。
 - `main.js` で `state` を変えたら、出力の見た目に関わる変更は `refresh()`（`compose` からやり直す）、検査結果だけなら `status()`、パネルの表示項目が変わるなら `renderPanel()` を呼ぶ。
 - タブは2階層。「モデル詳細」（`data-in="detail"`）は読み込んだモデルを見る所で、`state` を変えるのは「モーフ」の固定（bake）だけ。編集は「VRMセットアップ」（`data-in="setup"`）に置く。元のマテリアルは `state.doc` と、FBX の元の画像を持つ `state.sources` から `materials.js` で作り、編集後の `state.materials` は使わない。
+- 表情は、モーフを `binds`、素材の色を `colorBinds`、テクスチャの位置を `uvBinds` に持つ（後の2つは仕様の `materialColorBinds` / `textureTransformBinds` と同じ形）。何か割り当てられているかは `isFilled` で調べる。素材の計算は `material-binds.js` に置き、プレビューは `applyEffects` の結果を描く。
 - 視線の計算は `lookat.js` に置く。`offsetFromHeadBone` は頭ボーンのローカル座標で、画面では `toModel` / `toHead` でモデル空間の向きに換算する。`lookAt.offset` は画面で決めた値、`lookAt.raw.offset` は読み込んだ値、どちらもなければ両目の中点。`horizontal` / `vertical` は `outputScale`、`horizontalInput` / `verticalInput` は `inputMaxValue`。
-- 表情とモーフの確認（`setWeights`。初期ウェイトに加算する）、腕の上げ下げ、視線、マッスルの確認（`setRotations`。軸は初期姿勢のモデル空間で書き、祖先の回転について動く）、左右に回す揺れの確認（`startSwing`）はプレビュー専用で、書き出しには影響しない。
+- 表情とモーフの確認（`setWeights`。初期ウェイトに加算し、素材の変化も当てる）、腕の上げ下げ、視線、マッスルの確認（`setRotations`。軸は初期姿勢のモデル空間で書き、祖先の回転について動く）、左右に回す揺れの確認（`startSwing`）はプレビュー専用で、書き出しには影響しない。
 - 画面の文言は日本語で書き、`i18n.js` の `tr` を付ける。出したあとも残る警告やエラーは `msg`、その中に入れる部品は `part`。ノード名やモーフ名など、モデル由来の文字列には付けない。英語は `en.js` の対訳表に足す（漏れは `tests/i18n.test.mjs` が調べる）。種類名などの表は日本語のまま持ち、表示するときに `tr` を通す。
 - DOM に触れてよいのは `main.js` と `viewer.js` だけ。ほかは Node.js でもそのまま動くように保つ。
 

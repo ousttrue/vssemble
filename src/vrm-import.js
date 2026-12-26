@@ -2,6 +2,7 @@
 import { msg } from './i18n.js';
 import { BONES, parentMap } from './humanoid.js';
 import { PRESETS, newExpression } from './expressions.js';
+import { readBinds } from './material-binds.js';
 import { kindOf } from './springs.js';
 import { defaultMeta, defaultLookAt } from './vrm.js';
 
@@ -20,17 +21,18 @@ function importMeta(json, src = {}) {
 }
 
 function importExpressions(json, src = {}, warnings) {
-  const out = {}; let lost = 0; for (const [name] of PRESETS) out[name] = newExpression();
+  const out = {}; let lost = 0, broken = 0; for (const [name] of PRESETS) out[name] = newExpression();
   const put = (name, e, custom) => {
     const binds = list(e.morphTargetBinds).filter(b => json.meshes[json.nodes[b.node]?.mesh]?.primitives[0].targets?.[b.index]).map(b => ({ node: b.node, index: b.index, weight: num(b.weight, 1) })); lost += list(e.morphTargetBinds).length - binds.length;
-    const extra = {}; for (const k of ['materialColorBinds', 'textureTransformBinds']) { const v = list(e[k]).filter(b => json.materials?.[b.material]); if (v.length) extra[k] = structuredClone(v); }
-    const x = { ...newExpression(), binds, isBinary: e.isBinary === true, ...(custom && { custom: true }), ...(Object.keys(extra).length && { extra }) };
+    const { colorBinds, uvBinds, lost: bad } = readBinds(json, e); broken += bad;
+    const x = { ...newExpression(), binds, colorBinds, uvBinds, isBinary: e.isBinary === true, ...(custom && { custom: true }) };
     for (const k of ['overrideBlink', 'overrideLookAt', 'overrideMouth']) if (['none', 'block', 'blend'].includes(e[k])) x[k] = e[k];
     out[name] = x;
   };
   for (const [k, e] of Object.entries(src.preset ?? {})) if (Object.hasOwn(out, k)) put(k, e, false);
   for (const [k, e] of Object.entries(src.custom ?? {})) if (k !== '__proto__') put(Object.hasOwn(out, k) ? `${k}_custom` : k, e, true);
   if (lost) warnings.push(msg`表情の割り当てのうち、モーフが見つからない ${lost} 件を除きました`);
+  if (broken) warnings.push(msg`表情の割り当てのうち、素材の指定が正しくない ${broken} 件を除きました`);
   return out;
 }
 
