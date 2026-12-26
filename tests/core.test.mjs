@@ -2,7 +2,7 @@ import test from 'node:test'; import assert from 'node:assert/strict';
 import { triangulate } from '../src/fbx-to-gltf.js'; import { parseFbx } from '../src/fbx.js';
 import { BinWriter, parseGlb, writeGlb, readAccessor } from '../src/glb.js';
 import { autoMap, checkHumanoid } from '../src/humanoid.js'; import { toTPose, inspectPose, turnAround } from '../src/pose.js';
-import { openModel } from '../src/project.js'; import { buildVrm, check } from '../src/vrm.js';
+import { listMorphs, morphBinds } from '../src/expressions.js'; import { openModel } from '../src/project.js'; import { buildVrm, check } from '../src/vrm.js';
 
 // 名前の付け方だけを変えられる最小の人型
 const SHAPE = [['hips', null, [0, 1, 0]], ['spine', 'hips', [0, .1, 0]], ['head', 'spine', [0, .4, 0]], ...['l', 'r'].flatMap(s => { const x = s === 'l' ? 1 : -1; return [[s + 'ua', 'spine', [.15 * x, .3, 0]], [s + 'la', s + 'ua', [.25 * x, 0, 0]], [s + 'h', s + 'la', [.25 * x, 0, 0]], [s + 'ul', 'hips', [.1 * x, 0, 0]], [s + 'll', s + 'ul', [0, -.45, 0]], [s + 'f', s + 'll', [0, -.45, 0]]]; })];
@@ -41,4 +41,9 @@ test('GLBからVRMを書き出し、読み直しても内容が保たれる', as
 test('壊れたファイルや未対応形式を理由付きで断る', async () => {
   await assert.rejects(parseFbx(new TextEncoder().encode('; FBX 7.4.0 project file\n----------------').buffer), /ASCII/);
   await assert.rejects(parseFbx(new ArrayBuffer(100)), /認識できません/); assert.throws(() => parseGlb(new ArrayBuffer(100)), /認識できません/);
+});
+test('モーフの確認用の値は、初期ウェイトとの差にする', () => {
+  const { json } = model('blender'); json.meshes[0].weights = [.25]; const [m] = listMorphs(json); assert.equal(m.initial, .25); assert.equal(m.name, 'Eye_Wink');
+  assert.deepEqual(morphBinds(new Map([[m, 1]])), [{ node: m.node, index: 0, weight: .75 }]); assert.deepEqual(morphBinds(new Map([[m, 0]])), [{ node: m.node, index: 0, weight: -.25 }]); assert.deepEqual(morphBinds(new Map([[m, .25]])), []);
+  delete json.meshes[0].weights; assert.equal(listMorphs(json)[0].initial, 0);
 });

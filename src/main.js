@@ -1,7 +1,7 @@
 import { openModel, attachTexture } from './project.js';
 import { check, buildVrm, compose, imageMime } from './vrm.js';
 import { BONES, autoMap } from './humanoid.js';
-import { PRESETS, listMorphs, newExpression, autoExpressions } from './expressions.js';
+import { PRESETS, listMorphs, morphBinds, newExpression, autoExpressions } from './expressions.js';
 import { autoSprings, activeChains, setParam } from './springs.js';
 import { autoColliders } from './colliders.js';
 import { saveSettings, parseSettings, applySettings, settingsName, isSettings, pickSettings, CAPTURED } from './settings.js';
@@ -17,7 +17,8 @@ function h(tag, attrs = {}, ...kids) {
   for (const [k, v] of Object.entries(attrs)) { if (v === undefined || v === false) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v); }
   e.append(...kids.flat().filter(x => x !== null && x !== undefined && x !== false)); return e;
 }
-let state = null, viewer = null, files = new Map(), settings = [], tab = 'model', active = null, armDown = 0, shapes = true, gaze = { yaw: 0, pitch: 0, follow: false };
+let state = null, viewer = null, files = new Map(), settings = [], tab = 'basic', active = null, armDown = 0, shapes = true, gaze = { yaw: 0, pitch: 0, follow: false };
+const FIRST = { detail: 'model', setup: 'basic' }; let lastTab = { ...FIRST }; // 上の段ごとに、最後に開いたタブ
 const isModel = n => /\.(fbx|glb|vrm)$/i.test(n), isImage = n => /\.(png|jpe?g)$/i.test(n);
 
 // ---- ファイル受け取り
@@ -47,7 +48,7 @@ async function open(f) {
     const next = await openModel(f.name, await f.arrayBuffer()), config = settings[pickSettings(settings.map(pathOf), pathOf(f))];
     if (config) try { applySettings(next, parseSettings(await config.text())); next.settings = config.name; } catch (e) { next.warnings.push(`${config.name}: ${e.message}`); }
     else if (settings.length) next.warnings.push(`設定ファイルの名前か場所がモデルと合わないため、使いませんでした（同じフォルダの ${settingsName(f.name)} か vssemble.json を使います）`);
-    next.lookAt.initial = next.lookAt.offset; state = next; gaze = { yaw: 0, pitch: 0, follow: false }; armDown = 0; active = null; tab = 'model';
+    next.lookAt.initial = next.lookAt.offset; state = next; gaze = { yaw: 0, pitch: 0, follow: false }; armDown = 0; active = null; tab = 'basic'; lastTab = { ...FIRST };
     viewer ??= new Viewer($('#view')); viewer.weights = []; viewer.rotations = new Map(); viewer.swing = null; $('#arms').value = 0;
     await linkTextures(); document.body.classList.add('loaded'); await refresh(true); renderPanel();
   } finally { document.body.classList.remove('busy'); }
@@ -70,6 +71,7 @@ function status() {
   $('#issues').replaceChildren(...all.map(([k, t]) => h('li', { className: k }, h('b', {}, k === 'error' ? '要修正' : '確認'), ' ', t))); $('#issues').hidden = !all.length;
   $('#save').hidden = isVrm(); $('#save').title = `編集した内容を ${settingsName(state.name)} に保存します`; $('#export').disabled = errors.length > 0; $('#ready').textContent = errors.length ? `書き出すには ${errors.length} 件の修正が必要です` : 'VRM 1.0として書き出せます';
   for (const [k, re] of [['springs', /^揺れもの/], ['bones', /^(?!揺れもの).*(ボーン|左|右|胸|向い)/], ['meta', /入力|URL/]]) document.querySelector(`[data-tab=${k}]`)?.classList.toggle('bad', errors.some(e => re.test(e)));
+  $('[data-group=setup]').classList.toggle('bad', errors.length > 0); // 「モデル詳細」を見ていても気付けるようにする
 }
 function download(blob, name) { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); return a; }
 const isVrm = () => state.info.format.startsWith('VRM');
@@ -131,12 +133,25 @@ function follow(e) { // 描画は1フレームに1回にまとめる
 
 const panels = {
   model() {
-    const j = state.doc.json, p = inspectPose(state.doc.json, state.map), max = Math.max(0, ...Object.values(p.angles)); let v = 0, t = 0; const seen = new Set();
+    const j = state.doc.json, p = inspectPose(j, state.map); let v = 0, t = 0; const seen = new Set();
     for (const m of j.meshes) for (const x of m.primitives) { if (!seen.has(x.attributes.POSITION)) { seen.add(x.attributes.POSITION); v += j.accessors[x.attributes.POSITION].count; } t += (x.indices !== undefined ? j.accessors[x.indices].count : j.accessors[x.attributes.POSITION].count) / 3; }
     const row = (a, b) => [h('dt', {}, a), h('dd', {}, b)], n = x => Math.round(x).toLocaleString();
-    return [h('h2', {}, '読み込んだモデル'), h('dl', {}, row('ファイル', state.name), row('形式', state.info.format), row('頂点 / 三角形', `${n(v)} / ${n(t)}`), row('割り当て済みボーン', `${Object.keys(state.map).length} 本`), row('モーフ', `${listMorphs(j).length} 個`), p.headY !== null && row('頭ボーンの高さ', `${p.headY.toFixed(2)} m`)),
-      h('h2', {}, '初期姿勢'), h('p', {}, `Tポーズからのずれは最大 ${max.toFixed(1)}° です。`, max > 15 ? '補正をおすすめします。' : 'そのまま使えます。'), h('p', { className: 'sub' }, '補正すると正面を+Zに向け、腕と脚をまっすぐに直します。'), h('button', { onclick: async () => { toTPose(state.doc.json, state.map); state.tpose = true; await refresh(true); renderPanel(); } }, '姿勢を補正'),
+    return [h('h2', {}, '読み込んだモデル'), h('dl', {}, row('ファイル', state.name), row('形式', state.info.format), row('頂点 / 三角形', `${n(v)} / ${n(t)}`), row('割り当て済みボーン', `${Object.keys(state.map).length} 本`), row('モーフ', `${listMorphs(j).length} 個`), p.headY !== null && row('頭ボーンの高さ', `${p.headY.toFixed(2)} m`))];
+  },
+  basic() {
+    const p = inspectPose(state.doc.json, state.map), max = Math.max(0, ...Object.values(p.angles));
+    return [h('h2', {}, '初期姿勢'), h('p', {}, `Tポーズからのずれは最大 ${max.toFixed(1)}° です。`, max > 15 ? '補正をおすすめします。' : 'そのまま使えます。'), h('p', { className: 'sub' }, '補正すると正面を+Zに向け、腕と脚をまっすぐに直します。'), h('button', { onclick: async () => { toTPose(state.doc.json, state.map); state.tpose = true; await refresh(true); renderPanel(); } }, '姿勢を補正'),
       h('h2', {}, '設定ファイル'), isVrm() ? h('p', { className: 'sub' }, 'VRM は設定を自身の中に持っているので、設定ファイルは使いません。編集した内容は「VRMを書き出す」で残せます。') : [h('p', {}, state.settings ? `${state.settings} を適用しています。` : '下の「設定を保存」で編集した内容を保存すると、次に読み込むときに使えます。'), h('p', { className: 'sub' }, `${settingsName(state.name)} をモデルと同じフォルダに置き、「フォルダを開く」で読み込むと自動で適用します。なければ vssemble.json を使います。`)]];
+  },
+  morphs() { // 元のモーフを1つずつ動かす。プレビュー専用で、タブを離れると初期値に戻る
+    const morphs = listMorphs(state.doc.json); if (!morphs.length) return [h('h2', {}, 'モーフ'), h('p', {}, 'このモデルにはモーフがありません。')];
+    const values = new Map(); let raf = 0; const show = () => { raf ||= requestAnimationFrame(() => { raf = 0; if (tab === 'morphs') viewer.setWeights(morphBinds(values)); }); };
+    const rows = morphs.map(m => { const out = h('output', {}), input = h('input', { type: 'range', min: Math.min(0, m.initial), max: Math.max(1, m.initial), step: 0.01, 'aria-label': `${m.name}（${m.mesh}）`, oninput: () => set(+input.value) });
+      const set = v => { values.set(m, v); input.value = v; out.textContent = v.toFixed(2); show(); }; set(m.initial); return { m, set, el: h('label', { className: 'slide morph' }, h('span', {}, m.name), input, out) }; });
+    const groups = [...new Set(morphs.map(m => m.node))].map(node => { const own = rows.filter(r => r.m.node === node); return { own, el: h('details', { open: true }, h('summary', {}, `${own[0].m.mesh || `node_${node}`}（${own.length} 個）`), own.map(r => r.el)) }; });
+    const none = h('p', { hidden: true }, '一致するモーフがありません。'), norm = s => s.normalize('NFKC').toLowerCase();
+    const filter = h('input', { type: 'search', placeholder: '名前で絞り込む', 'aria-label': 'モーフを名前で絞り込む', oninput: () => { const q = norm(filter.value.trim()); for (const r of rows) r.el.hidden = !norm(r.m.name).includes(q); for (const g of groups) g.el.hidden = g.own.every(r => r.el.hidden); none.hidden = groups.some(g => !g.el.hidden); } });
+    return [h('div', { className: 'head' }, h('h2', {}, `モーフ（${morphs.length} 個）`), h('button', { className: 'quiet', onclick: () => rows.forEach(r => r.set(r.m.initial)) }, 'すべて初期値に戻す')), h('p', { className: 'sub' }, '元のモデルのモーフを1つずつ動かして確認できます。書き出しには影響しません。'), filter, none, groups.map(g => g.el)];
   },
   bones() {
     const nodes = state.doc.json.nodes.map((n, i) => [String(i), n.name ?? `node_${i}`]).filter(([i]) => state.doc.json.nodes[i].mesh === undefined);
@@ -213,12 +228,14 @@ const panels = {
 };
 function renderPanel() {
   if (!state) return; const p = $('#panel'), y = p.scrollTop, same = p.dataset.tab === tab; p.dataset.tab = tab;
-  document.querySelectorAll('[data-tab][role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  const select = (b, on) => { b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }, group = document.querySelector(`[role=tab][data-tab=${tab}]`).parentElement.dataset.in; lastTab[group] = tab;
+  document.querySelectorAll('[role=tab][data-tab]').forEach(b => select(b, b.dataset.tab === tab)); document.querySelectorAll('[data-group]').forEach(b => select(b, b.dataset.group === group)); document.querySelectorAll('[data-in]').forEach(t => { t.hidden = t.dataset.in !== group; });
   if (tab !== 'expressions') { active = null; if (tab !== 'gaze') viewer.setWeights([]); } if (tab !== 'gaze') { gazeView = null; if (gaze.follow || looking()) { gaze = { yaw: 0, pitch: 0, follow: false }; applyPose(); } } if (tab !== 'bones') viewer.highlight = -1; if (tab !== 'springs') viewer.stopSwing(); else if (!same) viewer.setSprings(compose(state).json); // ほかのタブでの変更を反映する
-  viewer.skeleton = $('#skeleton').checked || tab === 'bones' || (tab === 'springs' && !(viewer.swing && !viewer.swing.end)); showSprings(); // 揺らしている間は、見た目を確認できるようにボーンを隠す
+  showSkeleton();
   p.replaceChildren(...panels[tab]().flat(3).filter(Boolean)); p.scrollTop = same ? y : 0; if (tab === 'gaze') showGaze(); else showGuide(); status();
 }
 const refit = () => { state.colliders = autoColliders(state.doc, state.map, state.springs, state.colliders); }; // 割り当てが変わったら、当たり判定を付け直す
+function showSkeleton() { viewer.skeleton = $('#skeleton').checked || tab === 'bones' || (tab === 'springs' && !(viewer.swing && !viewer.swing.end)); showSprings(); } // 揺らしている間は、見た目を確認できるようにボーンを隠す
 function showSprings() { viewer.shapes = tab === 'springs' && shapes; viewer.springNodes = new Set(tab === 'springs' ? activeChains(state.springs).flatMap(c => c.nodes) : []); viewer.draw(); }
 function applyPose() { const a = armDown * Math.PI / 360, m = new Map(); for (const [k, s] of [['leftUpperArm', -1], ['rightUpperArm', 1]]) if (state?.map[k] !== undefined && a) m.set(state.map[k], [0, 0, s * Math.sin(a), Math.cos(a)]); if (state && looking() && state.lookAt.type === 'bone') for (const [k, a] of Object.entries(eyeAngles(lookNow(), gaze.yaw, gaze.pitch))) if (state.map[k] !== undefined) m.set(state.map[k], eyeQuat(a));
   viewer?.setRotations(m); }
@@ -227,7 +244,8 @@ function applyPose() { const a = armDown * Math.PI / 360, m = new Map(); for (co
 for (const i of document.querySelectorAll('input[data-open]')) i.addEventListener('change', e => { receive([...e.target.files]); e.target.value = ''; });
 document.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); }); document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
 document.addEventListener('drop', async e => { e.preventDefault(); document.body.classList.remove('drag'); try { receive(await fromDrop(e.dataTransfer)); } catch (x) { fail(x); } });
-const tabs = [...document.querySelectorAll('[role=tab]')]; tabs.forEach((b, i) => { b.addEventListener('click', () => { tab = b.dataset.tab; renderPanel(); }); b.addEventListener('keydown', e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; n.focus(); n.click(); } }); });
-$('#skeleton').addEventListener('change', renderPanel); $('#arms').addEventListener('input', e => { armDown = +e.target.value; applyPose(); });
+for (const row of document.querySelectorAll('[role=tablist]')) { const tabs = [...row.children]; tabs.forEach((b, i) => { b.addEventListener('click', () => { tab = b.dataset.tab ?? lastTab[b.dataset.group]; renderPanel(); }); b.addEventListener('keydown', e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; n.focus(); n.click(); } }); }); }
+$('#skeleton').addEventListener('change', () => { if (state) showSkeleton(); }); // パネルを作り直すと、動かしたモーフが初期値に戻る
+$('#arms').addEventListener('input', e => { armDown = +e.target.value; applyPose(); });
 $('#view').addEventListener('pointermove', follow); $('#front').addEventListener('click', () => viewer.turn(0)); $('#side').addEventListener('click', () => viewer.turn(Math.PI / 2)); $('#fit').addEventListener('click', () => viewer.frame()); $('#face').addEventListener('click', () => { const w = viewer.world[state.map.head]; if (w) viewer.frame([w[12], w[13] + 0.08, w[14]]); });
 $('#export').addEventListener('click', exportVrm); $('#save').addEventListener('click', saveJson);

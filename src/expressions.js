@@ -19,9 +19,11 @@ export function listMorphs(json) {
   const out = [];
   json.nodes.forEach((n, node) => { if (n.mesh === undefined) return; const m = json.meshes[n.mesh], c = m.primitives[0].targets?.length ?? 0;
     const names = m.extras?.targetNames ?? m.primitives[0].extras?.targetNames ?? [];
-    for (let index = 0; index < c; index++) out.push({ node, index, name: names[index] ?? `morph_${index}`, mesh: n.name ?? m.name ?? '' }); });
+    for (let index = 0; index < c; index++) out.push({ node, index, name: names[index] ?? `morph_${index}`, mesh: n.name ?? m.name ?? '', initial: m.weights?.[index] ?? 0 }); });
   return out;
 }
+// 画面で決めた値（モーフ → ウェイト）を、初期ウェイトに足す形にする
+export const morphBinds = values => [...values].map(([m, v]) => ({ node: m.node, index: m.index, weight: v - m.initial })).filter(b => b.weight);
 // 片目だけのウィンクが左右どちらかを、動く頂点の位置から判定する（+X がモデルの左）
 function morphSide(doc, m) {
   let sum = 0, tot = 0;
