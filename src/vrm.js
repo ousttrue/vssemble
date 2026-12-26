@@ -1,3 +1,4 @@
+import { msg, part } from './i18n.js';
 import { lookAtOf } from './lookat.js';
 // glTF ドキュメント + 編集内容 → VRM 1.0 (.vrm)
 import { BinWriter, writeGlb } from './glb.js';
@@ -20,19 +21,19 @@ export const imageMime = b => b?.[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e 
 // state: { doc, map, expressions, springs, colliders, meta, lookAt, materials: [{ shading, alphaMode, doubleSided, shade, bytes }], needsTexture }
 export function check(state) {
   const { doc, map, meta } = state, errors = [...checkHumanoid(doc.json, map), ...checkSprings(doc.json, map, state.springs)], warnings = [];
-  if (!meta.name.trim()) errors.push('アバター名を入力してください');
-  if (!lines(meta.authors).length) errors.push('作者名を1人以上入力してください');
-  if (meta.otherLicenseUrl && !/^https?:\/\//.test(meta.otherLicenseUrl)) errors.push('その他ライセンスURLは http(s):// で始めてください');
-  if (!doc.json.skins?.length) errors.push('スキン（ジョイントに追従するメッシュ）がありません');
+  if (!meta.name.trim()) errors.push(msg('アバター名を入力してください'));
+  if (!lines(meta.authors).length) errors.push(msg('作者名を1人以上入力してください'));
+  if (meta.otherLicenseUrl && !/^https?:\/\//.test(meta.otherLicenseUrl)) errors.push(msg('その他ライセンスURLは http(s):// で始めてください'));
+  if (!doc.json.skins?.length) errors.push(msg('スキン（ジョイントに追従するメッシュ）がありません'));
   const p = inspectPose(doc.json, map);
-  if (p.backward) errors.push('モデルが後ろ（-Z）を向いています。「姿勢を補正」を押してください');
-  if (p.sideways) errors.push('モデルが横を向いているか、左右のボーンが正しくありません');
-  const bad = Object.values(p.angles).filter(a => a > 15); if (bad.length) warnings.push(`腕や脚がTポーズから最大 ${Math.round(Math.max(...bad))}° ずれています。「姿勢を補正」で直せます`);
-  if (p.headY !== null && p.footY !== null) { const h = p.headY - p.footY; if (h < 0.2 || h > 4) warnings.push(`足から頭までが ${h.toFixed(2)} m です。単位が正しいか確認してください`); }
-  state.materials.forEach((mat, i) => { for (const m of mat.shading === 'unlit' ? [mat] : slots(mat)) if (m.file && !m.bytes) warnings.push(`テクスチャ「${m.file}」が未読み込みです（${doc.json.materials[i].name}）`); });
-  if (state.thumbnail?.file && !state.thumbnail.bytes) warnings.push(`サムネイル「${state.thumbnail.file}」が未読み込みです`);
-  if (doc.json.nodes.some(n => n.scale?.some(v => Math.abs(v - 1) > 1e-3))) warnings.push('スケールの付いたノードがあります。アプリによって揺れや視線がずれることがあります');
-  if (!Object.values(state.expressions).some(e => e.binds.length || e.extra)) warnings.push('表情が1つも割り当てられていません');
+  if (p.backward) errors.push(msg('モデルが後ろ（-Z）を向いています。「姿勢を補正」を押してください'));
+  if (p.sideways) errors.push(msg('モデルが横を向いているか、左右のボーンが正しくありません'));
+  const bad = Object.values(p.angles).filter(a => a > 15); if (bad.length) warnings.push(msg`腕や脚がTポーズから最大 ${Math.round(Math.max(...bad))}° ずれています。「姿勢を補正」で直せます`);
+  if (p.headY !== null && p.footY !== null) { const h = p.headY - p.footY; if (h < 0.2 || h > 4) warnings.push(msg`足から頭までが ${h.toFixed(2)} m です。単位が正しいか確認してください`); }
+  state.materials.forEach((mat, i) => { for (const m of mat.shading === 'unlit' ? [mat] : slots(mat)) if (m.file && !m.bytes) warnings.push(msg`テクスチャ「${m.file}」が未読み込みです（${doc.json.materials[i].name}）`); });
+  if (state.thumbnail?.file && !state.thumbnail.bytes) warnings.push(msg`サムネイル「${state.thumbnail.file}」が未読み込みです`);
+  if (doc.json.nodes.some(n => n.scale?.some(v => Math.abs(v - 1) > 1e-3))) warnings.push(msg('スケールの付いたノードがあります。アプリによって揺れや視線がずれることがあります'));
+  if (!Object.values(state.expressions).some(e => e.binds.length || e.extra)) warnings.push(msg('表情が1つも割り当てられていません'));
   return { errors, warnings, pose: p };
 }
 
@@ -48,7 +49,7 @@ export function compose({ doc, map, expressions, springs, colliders, meta, lookA
   // テクスチャとマテリアル
   const seen = new Map(), embed = ({ bytes, file }, i) => { // 同じ画像は 1 つだけ入れる
     if (!seen.has(bytes)) {
-      const mimeType = imageMime(bytes); if (!mimeType) throw new Error(`${file || 'テクスチャ'}: PNGかJPEGを指定してください`);
+      const mimeType = imageMime(bytes); if (!mimeType) throw new Error(msg`${file || part('テクスチャ')}: PNGかJPEGを指定してください`);
       json.images ??= []; json.samplers ??= []; json.textures ??= [];
       const source = json.images.push({ name: (file || `texture_${i}`).replace(/\.[^.]+$/, ''), mimeType, bufferView: w.view(bytes) }) - 1;
       const sampler = json.samplers.push({ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }) - 1;
@@ -83,7 +84,7 @@ export function compose({ doc, map, expressions, springs, colliders, meta, lookA
   // サムネイル。元の画像がほかで使われていなければ、その場所を置き換える
   let thumb = meta.thumbnailImage;
   if (thumbnail?.bytes) {
-    const mimeType = imageMime(thumbnail.bytes); if (!mimeType) throw new Error('サムネイルにはPNGかJPEGを指定してください'); json.images ??= [];
+    const mimeType = imageMime(thumbnail.bytes); if (!mimeType) throw new Error(msg('サムネイルにはPNGかJPEGを指定してください')); json.images ??= [];
     if (thumb === undefined || json.textures?.some(t => t.source === thumb)) thumb = json.images.length; json.images[thumb] = { name: 'thumbnail', mimeType, bufferView: w.view(thumbnail.bytes) };
   }
   // 表情

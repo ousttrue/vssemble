@@ -1,4 +1,5 @@
 // 揺れもの（VRMC_springBone）の自動検出、検査、組み立て
+import { msg, part } from './i18n.js';
 import { readAccessor } from './glb.js';
 import { parentMap } from './humanoid.js';
 import { buildColliders } from './colliders.js';
@@ -16,6 +17,7 @@ export const KINDS = [
 ];
 export const kindOf = names => KINDS.find(k => names.some(n => k[2].test(n)));
 // 設定値を変える。読み込んだ VRM の joint ごとの値も、同じ値にそろえる
+export const springLabel = g => part(g.kind === 'bust' ? '胸|bust' : g.label); // 画面に出す名前。ボーンの「胸」とは英語が違う
 export function setParam(g, k, v) { g[k] = v; for (const c of g.chains ?? []) c.joints?.slice(0, -1).forEach(j => { j[k] = v; }); }
 const HELPER = /twist|roll|(^|[^a-z])ik([^a-z]|$)|捩|metacarpal/i; // 補助ノードは候補にしない
 const TAIL_LENGTH = 0.07; // 末端のノードも揺らすために足す空ノードまでの距離（VRM 0.x の挙動に合わせた 7cm）
@@ -75,7 +77,7 @@ export function checkSprings(json, map, springs) {
   const human = new Set(Object.values(map)), errors = [];
   for (const g of springs) {
     const bad = activeChains([g]).flatMap(c => c.nodes).find(i => human.has(i));
-    if (bad !== undefined) errors.push(`揺れもの「${g.label}」に、ボーンに割り当てたノード（${json.nodes[bad].name ?? bad}）が含まれています。「揺れ」タブで外すか、自動でやり直してください`);
+    if (bad !== undefined) errors.push(msg`揺れもの「${springLabel(g)}」に、ボーンに割り当てたノード（${json.nodes[bad].name ?? bad}）が含まれています。「揺れ」タブで外すか、自動でやり直してください`);
   }
   return errors;
 }

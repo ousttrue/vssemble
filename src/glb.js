@@ -1,19 +1,20 @@
 // GLB コンテナの読み書きと、バイナリ領域の組み立て
+import { msg } from './i18n.js';
 const pad4 = n => (n + 3) & ~3;
 export function parseGlb(buffer) {
   const dv = new DataView(buffer);
-  if (buffer.byteLength < 20 || dv.getUint32(0, true) !== 0x46546c67) throw new Error('GLBファイルとして認識できません');
-  if (dv.getUint32(4, true) !== 2) throw new Error('glTF 2.0 以外のGLBには未対応です');
+  if (buffer.byteLength < 20 || dv.getUint32(0, true) !== 0x46546c67) throw new Error(msg('GLBファイルとして認識できません'));
+  if (dv.getUint32(4, true) !== 2) throw new Error(msg('glTF 2.0 以外のGLBには未対応です'));
   let json, bin = new Uint8Array(0);
   for (let p = 12; p + 8 <= buffer.byteLength;) {
     const len = dv.getUint32(p, true), type = dv.getUint32(p + 4, true); p += 8;
-    if (p + len > buffer.byteLength) throw new Error('GLBのチャンク長が不正です');
+    if (p + len > buffer.byteLength) throw new Error(msg('GLBのチャンク長が不正です'));
     const c = new Uint8Array(buffer, p, len);
     if (type === 0x4e4f534a) json = JSON.parse(new TextDecoder().decode(c));
     else if (type === 0x004e4942) bin = c.slice();
     p += pad4(len);
   }
-  if (!json) throw new Error('GLBにJSONチャンクがありません');
+  if (!json) throw new Error(msg('GLBにJSONチャンクがありません'));
   return { json, bin };
 }
 export function writeGlb({ json, bin }) {
@@ -64,7 +65,7 @@ export function readAccessor({ json, bin }, index) {
   const out = float ? new Float32Array(a.count * w) : new T(a.count * w);
   const fetch = (view, offset, Type, width, n, put) => {
     const v = json.bufferViews[view], s = Type.BYTES_PER_ELEMENT, stride = v.byteStride || s * width, base = (v.byteOffset || 0) + (offset || 0);
-    if (base + (n ? stride * (n - 1) + s * width : 0) > bin.length) throw new Error('GLBのデータ範囲が不正です');
+    if (base + (n ? stride * (n - 1) + s * width : 0) > bin.length) throw new Error(msg('GLBのデータ範囲が不正です'));
     const dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength), get = 'get' + Type.name.replace('Array', '');
     for (let i = 0; i < n; i++) for (let k = 0; k < width; k++) put(i, k, dv[get](base + i * stride + k * s, true));
   };

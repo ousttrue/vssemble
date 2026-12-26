@@ -1,4 +1,5 @@
 // VRM 1.0 ヒューマノイドの定義と、名前・階層からの自動割り当て
+import { msg, part } from './i18n.js';
 const SIDES = ['left', 'right'], cap = s => s[0].toUpperCase() + s.slice(1);
 const F = { Thumb: ['Metacarpal', 'Proximal', 'Distal'], Index: ['Proximal', 'Intermediate', 'Distal'], Middle: ['Proximal', 'Intermediate', 'Distal'], Ring: ['Proximal', 'Intermediate', 'Distal'], Little: ['Proximal', 'Intermediate', 'Distal'] };
 // [ボーン名, 日本語名, 必須, 親候補（近い順）]
@@ -61,12 +62,12 @@ export function checkHumanoid(json, map) {
   const errors = [], parent = parentMap(json), used = new Map();
   for (const b of BONES) {
     const i = map[b.name];
-    if (i === undefined) { if (b.required) errors.push(`必須ボーン「${b.label}」が未設定です`); continue; }
-    if (used.has(i)) errors.push(`「${b.label}」と「${used.get(i)}」が同じノードを指しています`); used.set(i, b.label);
+    if (i === undefined) { if (b.required) errors.push(msg`必須ボーン「${part(b.label)}」が未設定です`); continue; }
+    if (used.has(i)) errors.push(msg`「${part(b.label)}」と「${part(used.get(i))}」が同じノードを指しています`); used.set(i, b.label);
     let p = b.parent; while (p && map[p] === undefined) p = boneDef.get(p).parent;
-    if (p) { let a = parent[i]; while (a >= 0 && a !== map[p]) a = parent[a]; if (a < 0) errors.push(`「${b.label}」が「${boneDef.get(p).label}」の子孫になっていません`); }
+    if (p) { let a = parent[i]; while (a >= 0 && a !== map[p]) a = parent[a]; if (a < 0) errors.push(msg`「${part(b.label)}」が「${part(boneDef.get(p).label)}」の子孫になっていません`); }
   }
-  if (map.upperChest !== undefined && map.chest === undefined) errors.push('「上胸」を使うには「胸」の設定が必要です');
-  for (const s of SIDES) for (const [f, g] of Object.entries(F)) for (let k = 1; k < 3; k++) if (map[s + f + g[k]] !== undefined && map[s + f + g[k - 1]] === undefined) errors.push(`「${boneDef.get(s + f + g[k]).label}」を使うには「${boneDef.get(s + f + g[k - 1]).label}」の設定が必要です`);
+  if (map.upperChest !== undefined && map.chest === undefined) errors.push(msg('「上胸」を使うには「胸」の設定が必要です'));
+  for (const s of SIDES) for (const [f, g] of Object.entries(F)) for (let k = 1; k < 3; k++) if (map[s + f + g[k]] !== undefined && map[s + f + g[k - 1]] === undefined) errors.push(msg`「${part(boneDef.get(s + f + g[k]).label)}」を使うには「${part(boneDef.get(s + f + g[k - 1]).label)}」の設定が必要です`);
   return errors;
 }

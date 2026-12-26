@@ -1,4 +1,5 @@
 // 列優先 4x4 行列（glTF / WebGL と同じ並び）とクォータニオン [x,y,z,w]
+import { msg } from './i18n.js';
 export const ident = () => [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
 export function mul(a, b) {
   const o = new Array(16);
@@ -15,7 +16,7 @@ export function invert(m) {
     b04=a01*a13-a03*a11, b05=a02*a13-a03*a12, b06=a20*a31-a21*a30, b07=a20*a32-a22*a30,
     b08=a20*a33-a23*a30, b09=a21*a32-a22*a31, b10=a21*a33-a23*a31, b11=a22*a33-a23*a32;
   const det = b00*b11-b01*b10+b02*b09+b03*b08-b04*b07+b05*b06;
-  if (!det) throw new Error('逆行列を計算できない変換が含まれています（スケール0の可能性）');
+  if (!det) throw new Error(msg('逆行列を計算できない変換が含まれています（スケール0の可能性）'));
   const d = 1/det;
   return [(a11*b11-a12*b10+a13*b09)*d,(a02*b10-a01*b11-a03*b09)*d,(a31*b05-a32*b04+a33*b03)*d,(a22*b04-a21*b05-a23*b03)*d,
     (a12*b08-a10*b11-a13*b07)*d,(a00*b11-a02*b08+a03*b07)*d,(a32*b02-a30*b05-a33*b01)*d,(a20*b05-a22*b02+a23*b01)*d,

@@ -1,4 +1,5 @@
 // 既存の VRM 1.0 の設定 → 編集状態。画面で編集できない項目は元の値（raw など）を持っておき、compose でそのまま書き戻す
+import { msg } from './i18n.js';
 import { BONES, parentMap } from './humanoid.js';
 import { PRESETS, newExpression } from './expressions.js';
 import { kindOf } from './springs.js';
@@ -29,7 +30,7 @@ function importExpressions(json, src = {}, warnings) {
   };
   for (const [k, e] of Object.entries(src.preset ?? {})) if (Object.hasOwn(out, k)) put(k, e, false);
   for (const [k, e] of Object.entries(src.custom ?? {})) if (k !== '__proto__') put(Object.hasOwn(out, k) ? `${k}_custom` : k, e, true);
-  if (lost) warnings.push(`表情の割り当てのうち、モーフが見つからない ${lost} 件を除きました`);
+  if (lost) warnings.push(msg`表情の割り当てのうち、モーフが見つからない ${lost} 件を除きました`);
   return out;
 }
 
@@ -47,7 +48,7 @@ function importLookAt(map, src) {
 function importSprings(json, src, warnings) {
   const parent = parentMap(json), node = i => Number.isInteger(i) && json.nodes[i] !== undefined, used = new Set(), groups = new Map(); let lost = 0;
   const shapes = list(src.colliders).map((c, id) => { const s = c.shape?.capsule ?? c.shape?.sphere; return node(c.node) && s ? { id, node: c.node, offset: vec(s.offset, [0, 0, 0]), ...(c.shape.capsule && { tail: vec(s.tail, [0, 0, 0]) }), radius: num(s.radius, 0), ...(c.extensions && { extensions: structuredClone(c.extensions) }) } : null; });
-  const colliders = list(src.colliderGroups).map((g, i) => ({ part: `group${i}`, label: g.name || `グループ${i + 1}`, name: g.name, imported: true, on: true, size: 1, shapes: list(g.colliders).map(c => shapes[c]).filter(Boolean) }));
+  const colliders = list(src.colliderGroups).map((g, i) => ({ part: `group${i}`, label: g.name || msg`グループ${i + 1}`, name: g.name, imported: true, on: true, size: 1, shapes: list(g.colliders).map(c => shapes[c]).filter(Boolean) }));
   for (const s of list(src.springs)) {
     const joints = structuredClone(list(s.joints)), under = (a, b) => { let n = parent[b]; while (n >= 0 && n !== a) n = parent[n]; return n === a; };
     if (joints.length < 2 || !joints.every((j, i) => node(j.node) && !used.has(j.node) && (!i || under(joints[i - 1].node, j.node)))) { lost++; continue; }
@@ -56,7 +57,7 @@ function importSprings(json, src, warnings) {
     if (!groups.has(kind)) { const { stiffness, gravityPower, dragForce, hitRadius } = joints[0]; groups.set(kind, { kind, label, on: true, stiffness, gravityPower, dragForce, hitRadius, hits: [], collide: false, chains: [] }); }
     const g = groups.get(kind); g.hits = [...new Set([...g.hits, ...hits])]; g.collide = g.hits.length > 0; g.chains.push({ nodes, end: true, on: true, name: s.name, joints, hits, ...(node(s.center) && { center: s.center }) });
   }
-  if (lost) warnings.push(`揺れものの設定のうち、仕様に合わない ${lost} 件を除きました`);
+  if (lost) warnings.push(msg`揺れものの設定のうち、仕様に合わない ${lost} 件を除きました`);
   return { springs: [...groups.values()], colliders };
 }
 
@@ -75,5 +76,5 @@ export function importVrm(state) {
   });
   state.info = { ...state.info, format: state.info.vrm0 ? 'VRM 0.x' : 'VRM 1.0' };
   if (state.info.vrm0) return; // 0.x には改変の項目がない。知らせる内容は vrm0.js が決める
-  if (src.meta?.modification === 'prohibited' || !ENUMS.modification.includes(src.meta?.modification)) warnings.push('元の利用条件では改変が禁止されています。権利者でない場合は、編集や書き出しをしないでください');
+  if (src.meta?.modification === 'prohibited' || !ENUMS.modification.includes(src.meta?.modification)) warnings.push(msg('元の利用条件では改変が禁止されています。権利者でない場合は、編集や書き出しをしないでください'));
 }

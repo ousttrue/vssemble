@@ -1,4 +1,5 @@
 // 確認用の WebGL2 プレビュー。書き出すデータと同じ glTF を描画する（シェーディングは簡易トゥーン）
+import { msg } from './i18n.js';
 import * as M from './math.js';
 import { posedWorlds } from './pose.js';
 import { readAccessor } from './glb.js';
@@ -31,7 +32,7 @@ precision mediump float; in vec3 C; out vec4 o; void main(){ o=vec4(C,1.); }`;
 export class Viewer {
   constructor(canvas) {
     this.canvas = canvas; const gl = this.gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
-    if (!gl) throw new Error('このブラウザではWebGL2を利用できません');
+    if (!gl) throw new Error(msg('このブラウザではWebGL2を利用できません'));
     const prog = (v, f) => { const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); gl.attachShader(p, x); } gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p; };
     this.mesh = prog(VS, FS); this.line = prog(LVS, LFS); this.u = new Proxy({}, { get: (c, k) => c[k] ??= gl.getUniformLocation(this.mesh, k) });
     gl.vertexAttribI4ui(3, 0, 0, 0, 0); // スキンのないメッシュ用。整数の属性は、既定値の型も合わせないと描画されない

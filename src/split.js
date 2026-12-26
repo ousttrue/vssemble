@@ -1,4 +1,5 @@
 // 両目を閉じるモーフを左右に分け、片目ずつのモーフを作る。左と右を足すと、元のモーフと同じ動きになる
+import { msg } from './i18n.js';
 import { BinWriter, readAccessor } from './glb.js';
 import { listMorphs } from './expressions.js';
 import { worldMatrices } from './pose.js';
@@ -49,7 +50,7 @@ export const missingWinks = ({ expressions: e }) => e.blink?.binds.length ? ['bl
 export function splitBlink(state) {
   const { expressions } = state, names = missingWinks(state), out = { blinkLeft: [], blinkRight: [] }, parts = expressions.blink.binds.map(b => ({ b, m: measure(state.doc, state.map, b.node, b.index) })).filter(x => x.m.share !== null);
   const both = parts.filter(({ m }) => m.share <= ONE_SIDE && m.share >= 1 - ONE_SIDE), has = (left) => both.length || parts.some(({ m }) => left ? m.share > ONE_SIDE : m.share < 1 - ONE_SIDE); // 途中で失敗して半端に残らないよう、先に確かめる
-  if (!has(true) || !has(false)) throw new Error('「両目」のモーフが片側しか動かさないため、左右に分けられません');
+  if (!has(true) || !has(false)) throw new Error(msg('「両目」のモーフが片側しか動かさないため、左右に分けられません'));
   for (const { b, m } of parts) {
     if (!both.some(x => x.b === b)) { out[m.share > 0.5 ? 'blinkLeft' : 'blinkRight'].push({ ...b }); continue; } // 片目用のモーフは、そのまま使う
     const s = splitMorph(state, b, m); out.blinkLeft.push({ ...b, index: s.left }); out.blinkRight.push({ ...b, index: s.right });

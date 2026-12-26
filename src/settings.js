@@ -1,4 +1,5 @@
 // 編集内容 ↔ 差分ファイル（モデル名.vssemble.json、なければ共通の vssemble.json）。モデルを作り直しても使えるよう、番号ではなく名前で記録する
+import { msg, part } from './i18n.js';
 import { BONES, autoMap } from './humanoid.js';
 import { PRESETS, listMorphs, newExpression } from './expressions.js';
 import { autoSprings } from './springs.js';
@@ -52,15 +53,15 @@ export function saveSettings(state) {
 }
 
 export function parseSettings(text) {
-  let s; try { s = JSON.parse(text.replace(/^\uFEFF/, '')); } catch (e) { throw new Error(`差分ファイルをJSONとして読めません（${e.message}）`); }
-  if (s?.format !== 'vssemble') throw new Error('差分ファイルの形式が違います（format が vssemble ではありません）');
-  if (s.version !== VERSION) throw new Error(`差分ファイルの版（${s.version}）に対応していません`);
+  let s; try { s = JSON.parse(text.replace(/^\uFEFF/, '')); } catch (e) { throw new Error(msg`差分ファイルをJSONとして読めません（${e.message}）`); }
+  if (s?.format !== 'vssemble') throw new Error(msg('差分ファイルの形式が違います（format が vssemble ではありません）'));
+  if (s.version !== VERSION) throw new Error(msg`差分ファイルの版（${s.version}）に対応していません`);
   return s;
 }
 
 // 書かれている項目だけを適用する。手で書いた一部だけのファイルでもよい。見つからない名前や不正な値は state.warnings で知らせる
 export function applySettings(state, s) {
-  if (isVrm1(state.doc.json)) { state.warnings.push('VRMには差分ファイルを適用しません。VRM自身の設定を引き継ぎます'); return; }
+  if (isVrm1(state.doc.json)) { state.warnings.push(msg('VRMには差分ファイルを適用しません。VRM自身の設定を引き継ぎます')); return; }
   const { json } = state.doc, node = nodeNames(json), mat = materialNames(json), missing = [], invalid = []; let morph = morphNames(json);
   const obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {}, entries = v => Object.entries(obj(v)).filter(([k]) => k !== '__proto__');
   // 値が正しければ target に入れる
@@ -69,7 +70,7 @@ export function applySettings(state, s) {
 
   if (s.bones) {
     const map = {}, removed = new Set();
-    for (const [k, v] of entries(s.bones)) { if (!BONES.some(b => b.name === k)) { invalid.push(`bones.${k}`); continue; } if (v === null) { removed.add(k); continue; } const i = text(v) ? node.index(v) : undefined; if (i === undefined) missing.push(`ノード「${v}」`); else map[k] = i; }
+    for (const [k, v] of entries(s.bones)) { if (!BONES.some(b => b.name === k)) { invalid.push(`bones.${k}`); continue; } if (v === null) { removed.add(k); continue; } const i = text(v) ? node.index(v) : undefined; if (i === undefined) missing.push(part`ノード「${v}」`); else map[k] = i; }
     const used = new Set(Object.values(map)); for (const [k, i] of Object.entries(state.map)) if (map[k] === undefined && !removed.has(k) && !used.has(i)) map[k] = i;
     state.map = map; state.lookAt = defaultLookAt(map);
   }
@@ -80,11 +81,11 @@ export function applySettings(state, s) {
   take(state.lookAt, obj(s.lookAt), 'type', oneOf('bone', 'expression'), 'lookAt'); for (const k of ['horizontal', 'vertical']) take(state.lookAt, obj(s.lookAt), k, within(0, 90), 'lookAt'); take(state.lookAt, obj(s.lookAt), 'horizontalInput', within(1, 180), 'lookAt'); take(state.lookAt, obj(s.lookAt), 'verticalInput', within(1, 90), 'lookAt');
   take(state.lookAt, obj(s.lookAt), 'offset', v => Array.isArray(v) && v.length === 3 && v.every(within(-10, 10)), 'lookAt'); // 頭ボーンのローカル座標（メートル）
 
-  for (const k of Array.isArray(s.splitMorphs) ? s.splitMorphs : []) { const hit = morph.find(k); if (hit) { splitMorph(state, hit); morph = morphNames(json); } else missing.push(`モーフ「${k}」`); }
-  if (Array.isArray(s.bakedMorphs)) state.baked = s.bakedMorphs.flatMap(b => { const hit = morph.find(b?.morph); if (!hit) missing.push(`モーフ「${b?.morph}」`); else if (!within(-10, 10)(b.weight)) invalid.push(`bakedMorphs.${b.morph}`); else return [{ node: hit.node, index: hit.index, weight: b.weight }]; return []; });
+  for (const k of Array.isArray(s.splitMorphs) ? s.splitMorphs : []) { const hit = morph.find(k); if (hit) { splitMorph(state, hit); morph = morphNames(json); } else missing.push(part`モーフ「${k}」`); }
+  if (Array.isArray(s.bakedMorphs)) state.baked = s.bakedMorphs.flatMap(b => { const hit = morph.find(b?.morph); if (!hit) missing.push(part`モーフ「${b?.morph}」`); else if (!within(-10, 10)(b.weight)) invalid.push(`bakedMorphs.${b.morph}`); else return [{ node: hit.node, index: hit.index, weight: b.weight }]; return []; });
   for (const [k, v] of entries(s.expressions)) {
     const src = obj(v), preset = PRESETS.some(p => p[0] === k), e = { ...newExpression(), ...(!preset && { custom: true }) };
-    for (const m of Array.isArray(src.morphs) ? src.morphs : []) { const hit = morph.find(m?.morph); if (!hit) missing.push(`モーフ「${m?.morph}」`); else e.binds.push({ node: hit.node, index: hit.index, weight: within(0, 1)(m.weight) ? m.weight : 1 }); }
+    for (const m of Array.isArray(src.morphs) ? src.morphs : []) { const hit = morph.find(m?.morph); if (!hit) missing.push(part`モーフ「${m?.morph}」`); else e.binds.push({ node: hit.node, index: hit.index, weight: within(0, 1)(m.weight) ? m.weight : 1 }); }
     take(e, src, 'isBinary', bool, `expressions.${k}`); for (const o of OVERRIDES) take(e, src, o, oneOf('none', 'block', 'blend'), `expressions.${k}`);
     state.expressions[k] = e;
   }
@@ -92,20 +93,20 @@ export function applySettings(state, s) {
   // 検出はやり直し、種類ごとの値と「揺らさない」指定だけを反映する。モデルに増えたノードは揺れる
   if (s.bones || s.tpose || s.springs) state.springs = autoSprings(state.doc, state.map);
   for (const [k, v] of entries(s.springs)) {
-    const g = state.springs.find(x => x.kind === k), src = obj(v); if (!g) { missing.push(`揺れもの「${k}」`); continue; }
+    const g = state.springs.find(x => x.kind === k), src = obj(v); if (!g) { missing.push(part`揺れもの「${k}」`); continue; }
     take(g, src, 'on', bool, `springs.${k}`); if (g.hits.length) take(g, src, 'collide', bool, `springs.${k}`); for (const [p, max] of Object.entries(SPRING)) take(g, src, p, within(0, max), `springs.${k}`);
-    for (const n of Array.isArray(src.off) ? src.off : []) { const c = g.chains.find(x => node.key(x.nodes[0]) === n); if (c) c.on = false; else missing.push(`揺れもの「${n}」`); }
+    for (const n of Array.isArray(src.off) ? src.off : []) { const c = g.chains.find(x => node.key(x.nodes[0]) === n); if (c) c.on = false; else missing.push(part`揺れもの「${n}」`); }
   }
   state.colliders = autoColliders(bakedDoc(state), state.map, state.springs, state.colliders);
-  for (const [k, v] of entries(s.colliders)) { const p = state.colliders.find(x => x.part === k); if (!p) { missing.push(`当たり判定「${k}」`); continue; } take(p, obj(v), 'on', bool, `colliders.${k}`); take(p, obj(v), 'size', within(0.1, 10), `colliders.${k}`); }
+  for (const [k, v] of entries(s.colliders)) { const p = state.colliders.find(x => x.part === k); if (!p) { missing.push(part`当たり判定「${k}」`); continue; } take(p, obj(v), 'on', bool, `colliders.${k}`); take(p, obj(v), 'size', within(0.1, 10), `colliders.${k}`); }
 
   for (const [k, v] of entries(s.materials)) {
-    const m = state.materials[mat.index(k)], src = obj(v), at = `materials.${k}`; if (!m) { missing.push(`素材「${k}」`); continue; }
+    const m = state.materials[mat.index(k)], src = obj(v), at = `materials.${k}`; if (!m) { missing.push(part`素材「${k}」`); continue; }
     take(m, src, 'shading', oneOf('mtoon', 'unlit', 'pbr'), at); take(m, src, 'shade', within(0, 1), at); take(m, src, 'doubleSided', bool, at); for (const k of Object.keys(LOOK)) take(m.look, obj(src.look), k, LOOK[k], `${at}.look`); take(m, src, 'alphaMode', oneOf('OPAQUE', 'MASK', 'BLEND'), at);
     if (['OPAQUE', 'MASK', 'BLEND'].includes(src.alphaMode)) m.alphaFixed = true; // 画像を結び付けるときの自動判定より優先する
     slots(m).forEach((slot, n) => { const name = src[['texture', 'normalTexture', 'glowTexture'][n]]; if (text(name) && name && key(name) !== key(slot.file)) { if (slot.bytes) slot.embedded = { bytes: slot.bytes, file: slot.file }; slot.file = name; slot.bytes = null; } });
   }
-  const few = a => a.slice(0, 5).join('、') + (a.length > 5 ? ` ほか ${a.length - 5} 件` : '');
-  if (missing.length) state.warnings.push(`差分ファイルにある次のものが、モデルに見つかりません: ${few(missing)}`);
-  if (invalid.length) state.warnings.push(`差分ファイルの次の値は正しくないため、使いませんでした: ${few(invalid)}`);
+  const few = a => a.length > 5 ? [...a.slice(0, 5), part` ほか ${a.length - 5} 件`] : a;
+  if (missing.length) state.warnings.push(msg`差分ファイルにある次のものが、モデルに見つかりません: ${few(missing)}`);
+  if (invalid.length) state.warnings.push(msg`差分ファイルの次の値は正しくないため、使いませんでした: ${few(invalid)}`);
 }

@@ -1,4 +1,5 @@
 // 解析済みFBX → glTF 2.0（メートル・Y-up・右手系）。スケールは頂点とノード位置へ焼き込む。
+import { msg } from './i18n.js';
 import { child, value, cleanName, properties } from './fbx.js';
 import { BinWriter } from './glb.js';
 import * as M from './math.js';
@@ -90,7 +91,7 @@ export function fbxToGltf({ roots, version }) {
     };
     const tex = linked(/Diffuse|BaseColor/i), glow = image(linked(/Emissive|emit_color|emission_map/i)), bump = image(linked(/^Bump$|bump_map/i)); let normal = image(linked(/Normal/i));
     if (!normal.file && !normal.bytes && bump.file) { // Bump には白黒の高さ画像も使われる。法線マップと分かる名前のときだけ使う
-      if (/normal|nrm|nml|法線|[_-]n\.[^.]+$/i.test(bump.file)) normal = bump; else warnings.push(`バンプ画像「${bump.file}」は、法線マップか分からないため使いませんでした。「素材」タブで指定できます`);
+      if (/normal|nrm|nml|法線|[_-]n\.[^.]+$/i.test(bump.file)) normal = bump; else warnings.push(msg`バンプ画像「${bump.file}」は、法線マップか分からないため使いませんでした。「素材」タブで指定できます`);
     }
     const c = p.DiffuseColor ?? [1, 1, 1], lin = v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
     const alpha = tex ? 1 : typeof p.Opacity === 'number' ? p.Opacity : 1;
@@ -120,7 +121,7 @@ export function fbxToGltf({ roots, version }) {
         const ix = value(c.o, 'Indexes') ?? [], wt = value(c.o, 'Weights') ?? [];
         ix.forEach((v, k) => { if (wt[k] > 0) influence[v]?.push([j, wt[k]]); });
       }
-      const loose = influence.filter(x => !x.length).length; if (loose) warnings.push(`${cleanName(objects.get(owner.id).props[1])}: ウェイトのない頂点が${loose}個あり、先頭のジョイントに割り当てました`);
+      const loose = influence.filter(x => !x.length).length; if (loose) warnings.push(msg`${cleanName(objects.get(owner.id).props[1])}: ウェイトのない頂点が${loose}個あり、先頭のジョイントに割り当てました`);
       json.skins ??= []; skin = json.skins.push({ joints, inverseBindMatrices: w.accessor(new Float32Array(ibm), 'MAT4') }) - 1;
     } else B = M.mulAll(M.invert(rigid[ni]), world[ni], geoM);
     const flip = M.det3(B) < 0, NM = M.invert(B), nrm = ([x, y, z]) => M.norm([NM[0]*x+NM[1]*y+NM[2]*z, NM[4]*x+NM[5]*y+NM[6]*z, NM[8]*x+NM[9]*y+NM[10]*z]);
@@ -154,7 +155,7 @@ export function fbxToGltf({ roots, version }) {
     // モーフ
     const shapes = childrenOf(gid, 'Deformer', 'BlendShape').flatMap(b => childrenOf(b.id, 'Deformer', 'BlendShapeChannel')).map(c => {
       const o = objects.get(c.id), s = childrenOf(c.id, 'Geometry', 'Shape'); if (!s.length) return null;
-      if (s.length > 1) warnings.push(`モーフ ${cleanName(o.props[1])}: 中間形状は使わず、最終形状だけを変換しました`);
+      if (s.length > 1) warnings.push(msg`モーフ ${cleanName(o.props[1])}: 中間形状は使わず、最終形状だけを変換しました`);
       const g = objects.get(s.at(-1).id), ix = value(g, 'Indexes') ?? [], v = value(g, 'Vertices') ?? [], n = value(g, 'Normals');
       const hasN = n?.length === v.length && n.some(x => Math.abs(x) > 1e-6), d = new Map();
       ix.forEach((cp, k) => d.set(cp, [M.dir(B, [v[k*3], v[k*3+1], v[k*3+2]]), hasN ? M.dir(B, [n[k*3], n[k*3+1], n[k*3+2]]) : null]));
@@ -177,7 +178,7 @@ export function fbxToGltf({ roots, version }) {
     else if (leaf) { json.nodes[ni] = { name: json.nodes[ni].name, mesh, skin }; } // スキンメッシュはノード変換の影響を受けないためルート直下・無変換にする
     else json.scenes[0].nodes.push(json.nodes.push({ name: unique(json.nodes[ni].name), mesh, skin }) - 1);
   }
-  if (!json.meshes.length) throw new Error('FBXにメッシュが見つかりません');
+  if (!json.meshes.length) throw new Error(msg('FBXにメッシュが見つかりません'));
   if (!json.materials.length) delete json.materials;
   return { doc: w.finish(), textures, warnings, info: { format: `FBX ${version / 1000}`, unit: unit * 100 } };
 }

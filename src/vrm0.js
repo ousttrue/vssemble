@@ -1,7 +1,9 @@
 // VRM 0.x → VRM 1.0 の移行。glTF を 1.0 の形に書き換え、あとは vrm-import.js の引き継ぎに任せる
 // 換算の規則は UniVRM（MIT）の Migration に合わせる
+import { msg, part } from './i18n.js';
 import { worldMatrices } from './pose.js';
 import * as M from './math.js';
+const NONE = part('（なし）');
 
 export const isVrm0 = json => !!json.extensions?.VRM && !/^1\.0/.test(json.extensions.VRMC_vrm?.specVersion ?? '');
 const list = v => Array.isArray(v) ? v : [], num = (v, d) => Number.isFinite(v) ? v : d, str = v => typeof v === 'string' ? v : '', neg = v => v ? -v : 0;
@@ -15,11 +17,11 @@ export function turnModel({ json, bin }) {
   const dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength), done = new Uint8Array((bin.length >> 2) + 1); // 複数の accessor が共有する値を二重に反転しない
   const flip = (view, offset, count, width, at) => {
     const v = json.bufferViews[view], base = (v?.byteOffset ?? 0) + (offset ?? 0), stride = v?.byteStride || width * 4;
-    if (!v || base % 4 || stride % 4 || base + (count ? stride * (count - 1) + width * 4 : 0) > bin.length) throw new Error('VRMのデータ範囲が不正です');
+    if (!v || base % 4 || stride % 4 || base + (count ? stride * (count - 1) + width * 4 : 0) > bin.length) throw new Error(msg('VRMのデータ範囲が不正です'));
     for (let i = 0; i < count; i++) for (const k of at) { const p = base + i * stride + k * 4; if (done[p >> 2]) continue; done[p >> 2] = 1; dv.setFloat32(p, neg(dv.getFloat32(p, true)), true); }
   };
   const seen = new Set(), turn = (id, width, at) => {
-    const a = json.accessors[id]; if (!a || seen.has(id)) return; seen.add(id); if (a.componentType !== 5126) throw new Error('頂点の形式に対応していないVRMです');
+    const a = json.accessors[id]; if (!a || seen.has(id)) return; seen.add(id); if (a.componentType !== 5126) throw new Error(msg('頂点の形式に対応していないVRMです'));
     if (a.bufferView !== undefined) flip(a.bufferView, a.byteOffset, a.count, width, at); if (a.sparse?.count) flip(a.sparse.values.bufferView, a.sparse.values.byteOffset, a.sparse.count, width, at);
     if (a.min && a.max) for (const k of at) [a.min[k], a.max[k]] = [neg(a.max[k]), neg(a.min[k])];
   };
@@ -57,7 +59,7 @@ function migrateExpressions(json, src, nodesOf, warnings) {
     }
     const to = key ? preset : custom, k = key ?? (name || `表情${custom.size + 1}`); if (!to.has(k)) to.set(k, e);
   }
-  if (lost) warnings.push(`表情の素材の変化のうち、VRM 1.0 にない ${lost} 件を除きました`);
+  if (lost) warnings.push(msg`表情の素材の変化のうち、VRM 1.0 にない ${lost} 件を除きました`);
   return { preset: Object.fromEntries(preset), custom: Object.fromEntries(custom) };
 }
 
@@ -99,7 +101,7 @@ function migrateMaterials(json, props, use, warnings) {
   const offset = p => { const k = kind(p), o = order[k], i = o?.indexOf(queue(p)); return k === 2 ? Math.max(-9, i - o.length + 1) : k === 3 ? Math.min(9, i) : 0; }; // 描画順は、使われている番号を詰めて -9〜0 / 0〜9 に収める
   found.forEach((p, i) => {
     const old = json.materials[i], shader = str(p?.shader); if (!p || shader === 'VRM_USE_GLTFSHADER') return;
-    const unlit = /^VRM\/Unlit(Texture|Transparent|Cutout)$/.test(shader), mtoon = shader === 'VRM/MToon' || shader === 'VRM/UnlitTransparentZWrite'; if (!unlit && !mtoon) { unknown.add(shader || '（なし）'); return; }
+    const unlit = /^VRM\/Unlit(Texture|Transparent|Cutout)$/.test(shader), mtoon = shader === 'VRM/MToon' || shader === 'VRM/UnlitTransparentZWrite'; if (!unlit && !mtoon) { unknown.add(shader || NONE); return; }
     const f = p.floatProperties ?? {}, c = p.vectorProperties ?? {}, float = (k, d) => num(f[k], d), color = (k, d) => (Array.isArray(c[k]) && c[k].length >= 3 ? c[k] : d).map(v => num(v, 0));
     const st = c._MainTex, moved = Array.isArray(st) && st.length === 4 && st.every(Number.isFinite) && st.some((v, k) => v !== [0, 0, 1, 1][k]); // [位置x, 位置y, 倍率x, 倍率y]
     const tex = (k, plain) => { const index = p.textureProperties?.[k]; if (!json.textures?.[index]) return; if (!moved || plain) return { index }; use('KHR_texture_transform'); return { index, extensions: { KHR_texture_transform: { offset: [st[0], 1 - st[1] - st[3]], scale: [st[2], st[3]] } } }; };
@@ -117,7 +119,7 @@ function migrateMaterials(json, props, use, warnings) {
       outlineWidthMode: outline, ...(outline !== 'none' && { outlineWidthFactor: float('_OutlineWidth', 0) * (outline === 'screenCoordinates' ? 0.005 : 0.01) }), ...put('outlineWidthMultiplyTexture', tex('_OutlineWidthTexture')), outlineColorFactor: lin('_OutlineColor', [0, 0, 0]), outlineLightingMixFactor: float('_OutlineColorMode', 0) === 1 ? float('_OutlineLightingMix', 1) : 0,
       ...put('uvAnimationMaskTexture', tex('_UvAnimMaskTexture')), uvAnimationScrollXSpeedFactor: float('_UvAnimScrollX', 0), uvAnimationScrollYSpeedFactor: neg(float('_UvAnimScrollY', 0)), uvAnimationRotationSpeedFactor: float('_UvAnimRotation', 0) * 2 * Math.PI };
   });
-  if (unknown.size) warnings.push(`対応していないシェーダーの素材は、見た目が変わることがあります（${[...unknown].join('、')}）`);
+  if (unknown.size) warnings.push(msg`対応していないシェーダーの素材は、見た目が変わることがあります（${[...unknown]}）`);
 }
 
 // doc（parseGlb の結果）を直接書き換える
@@ -128,5 +130,5 @@ export function migrateVrm0(doc, warnings) {
   const first = src.firstPerson, vrm = { specVersion: '1.0', meta: migrateMeta(json, src.meta ?? {}), humanoid: { humanBones: migrateBones(src.humanoid) }, expressions: migrateExpressions(json, src.blendShapeMaster, nodesOf, warnings), ...(first && { lookAt: migrateLookAt(first) }),
     firstPerson: { meshAnnotations: list(first?.meshAnnotations).flatMap(a => nodesOf(a.mesh).map(node => ({ node, type: FLAG[str(a.firstPersonFlag).toLowerCase()] ?? 'auto' }))) } };
   const springs = src.secondaryAnimation && migrateSprings(json, src.secondaryAnimation); delete json.extensions.VRM; json.extensions = { ...json.extensions, VRMC_vrm: vrm, ...(springs && { VRMC_springBone: springs }) }; if (springs) used.add('VRMC_springBone'); json.extensionsUsed = [...used];
-  const name = str(src.meta?.licenseName); warnings.push(`VRM 0.x にない利用条件（改変、再配布、クレジット表記など）は、最も厳しい設定にしました${name && name !== 'Other' ? `。元のライセンスは ${name} です` : ''}。元の規約を確認し、「情報」タブで直してください`);
+  const name = str(src.meta?.licenseName); warnings.push(msg`VRM 0.x にない利用条件（改変、再配布、クレジット表記など）は、最も厳しい設定にしました${name && name !== 'Other' ? part`。元のライセンスは ${name} です` : ''}。元の規約を確認し、「情報」タブで直してください`);
 }

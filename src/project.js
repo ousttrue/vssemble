@@ -1,4 +1,5 @@
 // ファイル群 → 編集状態。ここで外部ファイル（テクスチャ）も名前で結び付ける
+import { msg } from './i18n.js';
 import { parseFbx } from './fbx.js';
 import { fbxToGltf } from './fbx-to-gltf.js';
 import { parseGlb } from './glb.js';
@@ -17,12 +18,12 @@ export async function openModel(name, buffer) {
   if (/\.fbx$/i.test(name)) ({ doc, textures, warnings, info } = fbxToGltf(await parseFbx(buffer)));
   else {
     doc = parseGlb(buffer); info = { format: 'GLB' }; const j = doc.json;
-    const bad = (j.extensionsRequired ?? []).filter(e => /draco|meshopt|quantization|basisu/i.test(e)); if (bad.length) throw new Error(`圧縮されたGLBには未対応です（${bad.join(', ')}）`);
-    if (j.buffers?.some(b => b.uri) || j.images?.some(i => i.uri && !i.uri.startsWith('data:'))) throw new Error('外部ファイルを参照するGLBには未対応です。1ファイルにまとめて書き出してください');
-    if (!j.nodes?.length || !j.meshes?.length) throw new Error('GLBにメッシュが見つかりません');
+    const bad = (j.extensionsRequired ?? []).filter(e => /draco|meshopt|quantization|basisu/i.test(e)); if (bad.length) throw new Error(msg`圧縮されたGLBには未対応です（${bad.join(', ')}）`);
+    if (j.buffers?.some(b => b.uri) || j.images?.some(i => i.uri && !i.uri.startsWith('data:'))) throw new Error(msg('外部ファイルを参照するGLBには未対応です。1ファイルにまとめて書き出してください'));
+    if (!j.nodes?.length || !j.meshes?.length) throw new Error(msg('GLBにメッシュが見つかりません'));
     if (isVrm0(j)) { migrateVrm0(doc, warnings); info.vrm0 = true; }
-    if (j.extensions?.VRMC_vrm && !isVrm1(j)) warnings.push('対応していない版のVRM設定は引き継がれません。このアプリの設定で上書きします');
-    if (j.animations?.length) warnings.push('アニメーションは書き出しに含まれません');
+    if (j.extensions?.VRMC_vrm && !isVrm1(j)) warnings.push(msg('対応していない版のVRM設定は引き継がれません。このアプリの設定で上書きします'));
+    if (j.animations?.length) warnings.push(msg('アニメーションは書き出しに含まれません'));
   }
   const map = autoMap(doc.json), springs = autoSprings(doc, map), meta = defaultMeta(); meta.name = name.replace(/\.[^.]+$/, '');
   const fbx = /\.fbx$/i.test(name);
