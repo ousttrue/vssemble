@@ -3,7 +3,7 @@
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;overflow:hidden;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.6 system-ui,"Hiragino Sans","Yu Gothic UI","Noto Sans JP",sans-serif}
 h1,h2,h3,p,dl,dd,ul{margin:0;padding:0}h1{font-size:17px}h2{font-size:15px}h3{font-size:14px;overflow-wrap:anywhere}
-header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--card)}header p{color:var(--sub)}.open{margin-left:auto;display:flex;gap:8px}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--card)}header p{color:var(--sub)}.open{margin-left:auto;display:flex;gap:8px}.github{display:grid;place-items:center;width:36px;height:36px;border-radius:6px;color:var(--ink)}.github:hover{color:var(--accent)}
 button,.button,select,input:not([type=range],[type=checkbox],[type=file]){font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 12px;min-height:36px}
 button,.button{position:relative;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center}button:hover:not(:disabled),.button:hover{border-color:var(--accent)}
 .button input{position:absolute;opacity:0;width:1px;height:1px}.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}button:disabled{opacity:.45;cursor:not-allowed}.quiet{background:none;border-color:transparent;color:var(--accent);padding:4px 8px}
