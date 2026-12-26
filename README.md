@@ -67,6 +67,7 @@ VRM 0.x を開くと、向き、ボーン、表情、視線、揺れもの、素
 | `src/spring-sim.js` | プレビューでの揺れの計算 |
 | `src/mtoon.js` | 輪郭線、リムライト、発光の値の読み書き |
 | `src/bones.js` | ボーンの head → tail と長さ |
+| `src/muscles.js` | 関節の動きを確認するマッスルの定義（[synkai.default/0.1](https://github.com/ousttrue/vrm_muscles/blob/master/tpose_muscle/SYNKAI_tpose_muscles.md)） |
 | `src/nodes.js` | 読み込んだモデルのノードの一覧 |
 | `src/materials.js` | 読み込んだ時点のマテリアルの一覧 |
 | `src/vrm-import.js` | 既存の VRM 1.0 の設定の引き継ぎ |

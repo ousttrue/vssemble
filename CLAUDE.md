@@ -64,11 +64,12 @@ Python のサーバーは使わない。
 - `main.js` で `state` を変えたら、出力の見た目に関わる変更は `refresh()`（`compose` からやり直す）、検査結果だけなら `status()`、パネルの表示項目が変わるなら `renderPanel()` を呼ぶ。
 - タブは2階層。「モデル詳細」（`data-in="detail"`）は読み込んだモデルを見るだけで `state` を変えない。編集は「VRMセットアップ」（`data-in="setup"`）に置く。元のマテリアルは `state.doc` と、FBX の元の画像を持つ `state.sources` から `materials.js` で作り、編集後の `state.materials` は使わない。
 - 視線の計算は `lookat.js` に置く。`offsetFromHeadBone` は頭ボーンのローカル座標で、画面では `toModel` / `toHead` でモデル空間の向きに換算する。`lookAt.offset` は画面で決めた値、`lookAt.raw.offset` は読み込んだ値、どちらもなければ両目の中点。`horizontal` / `vertical` は `outputScale`、`horizontalInput` / `verticalInput` は `inputMaxValue`。
-- 表情とモーフの確認（`setWeights`。初期ウェイトに加算する）、腕の上げ下げと視線の確認（`setRotations`）、左右に回す揺れの確認（`startSwing`）はプレビュー専用で、書き出しには影響しない。
+- 表情とモーフの確認（`setWeights`。初期ウェイトに加算する）、腕の上げ下げ、視線、マッスルの確認（`setRotations`。軸は初期姿勢のモデル空間で書き、祖先の回転について動く）、左右に回す揺れの確認（`startSwing`）はプレビュー専用で、書き出しには影響しない。
 - DOM に触れてよいのは `main.js` と `viewer.js` だけ。ほかは Node.js でもそのまま動くように保つ。
 
 ## 守ること
 
+- マッスルの軸、合成順、可動域は vrm_muscles の `synkai.default/0.1` に合わせる。`muscles.js` だけで独自に変えない。
 - 座標は右手系・Y-up・メートル、正面は +Z、モデルの左は +X。
 - FBX のスケールは頂点とノード位置に焼き込み、出力ノードに scale を付けない。
 - スキンメッシュはシーン直下の無変換ノードに置く。頂点はバインド時のモデル空間。

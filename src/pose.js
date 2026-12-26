@@ -5,6 +5,15 @@ export function worldMatrices(json) {
   const out = []; const walk = (i, p) => { out[i] = M.mul(p, M.nodeMatrix(json.nodes[i])); json.nodes[i].children?.forEach(c => walk(c, out[i])); };
   (json.scenes?.[json.scene ?? 0]?.nodes ?? []).forEach(i => walk(i, M.ident())); return out;
 }
+// 初期姿勢に、ノードごとの回転を加えたワールド行列。rotations は「ノード → 初期姿勢でのモデル空間の軸で表した回転」で、軸は祖先の回転について動く
+// root は全体の回転。adjust(ノード, 行列) を渡すと、親から順に行列を差し替える（揺れの計算用）
+export function posedWorlds(json, rotations, root = [0, 0, 0, 1], adjust) {
+  const out = [], walk = (i, p, turn) => { // turn は、ここまでに加えた回転の合計
+    let m = M.mul(p, M.nodeMatrix(json.nodes[i])); const q = rotations.get(i);
+    if (q) { const c = M.position(m); m = M.mulAll(M.translation(c), M.qmat(M.qmul(M.qmul(turn, q), M.qinv(turn))), M.translation(c.map(v => -v)), m); turn = M.qmul(turn, q); }
+    if (adjust) m = adjust(i, m); out[i] = m; json.nodes[i].children?.forEach(c => walk(c, m, turn)); };
+  json.scenes[json.scene ?? 0].nodes.forEach(i => walk(i, M.qmat(root), root)); return out;
+}
 const LIMBS = ['left', 'right'].flatMap(s => { const x = s === 'left' ? 1 : -1; return [
   [s + 'UpperArm', s + 'LowerArm', [x, 0, 0]], [s + 'LowerArm', s + 'Hand', [x, 0, 0]], [s + 'UpperLeg', s + 'LowerLeg', [0, -1, 0]], [s + 'LowerLeg', s + 'Foot', [0, -1, 0]]]; });
 const facing = (map, w) => { const a = map.leftUpperArm ?? map.leftUpperLeg, b = map.rightUpperArm ?? map.rightUpperLeg; return a === undefined || b === undefined || !w[a] || !w[b] ? null : M.norm(M.sub(M.position(w[a]), M.position(w[b]))); };

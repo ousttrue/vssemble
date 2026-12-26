@@ -1,5 +1,6 @@
 // 確認用の WebGL2 プレビュー。書き出すデータと同じ glTF を描画する（シェーディングは簡易トゥーン）
 import * as M from './math.js';
+import { posedWorlds } from './pose.js';
 import { readAccessor } from './glb.js';
 import { readLook } from './mtoon.js';
 import { SpringSim, STEP, ease, turnAngle } from './spring-sim.js';
@@ -76,7 +77,7 @@ export class Viewer {
     }
     this.draw();
   }
-  // node → モデル空間で追加する回転。書き出しには影響しない
+  // ノード → 追加する回転（pose.js の posedWorlds を参照）。書き出しには影響しない
   setRotations(map) { this.rotations = map; this.update(); this.draw(); }
   // 揺れの設定だけを差し替える（json は compose の結果。テクスチャは読み直さない）
   setSprings(json) { this.json = json; if (this.swing) this.swing.sim = new SpringSim(json, this.swing.sim); this.update(); this.draw(); }
@@ -93,8 +94,7 @@ export class Viewer {
   cancelSwing() { this.swing = null; this.update(); this.draw(); }
   update() { if (this.json) { this.pose(0); this.upload(); } }
   pose(dt) {
-    const j = this.json, { sim, yaw = 0 } = this.swing ?? {}, root = M.qmat([0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)]);
-    const walk = (i, p, w, sim) => { let m = M.mul(p, M.nodeMatrix(j.nodes[i])); const q = this.rotations.get(i); if (q) { const c = M.position(m); m = M.mulAll(M.translation(c), M.qmat(q), M.translation(c.map(v => -v)), m); } if (sim) m = sim.apply(i, m, dt); w[i] = m; j.nodes[i].children?.forEach(c => walk(c, m, w, sim)); }, all = sim => { const w = []; j.scenes[j.scene ?? 0].nodes.forEach(i => walk(i, root, w, sim)); return w; };
+    const j = this.json, { sim, yaw = 0 } = this.swing ?? {}, root = [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)], all = sim => posedWorlds(j, this.rotations, root, sim && ((i, m) => sim.apply(i, m, dt)));
     if (dt && sim?.colliders.length) sim.place(all());
     this.world = all(sim);
   }
