@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- 頭と左右の部品をはめ合わせると、V の字と、両手を上げた人の形になる -->
+  <rect width="32" height="32" rx="7" fill="#0b6e72"/>
+  <circle cx="16" cy="7.6" r="3.9" fill="#fff"/>
+  <path d="M29 8h-7.4L16 18.6V28h4.6z" fill="#ffb347"/>
+  <path d="M3 8h7.4L16 18.6v2.6a2 2 0 1 1 0 3.6V28h-4.6z" fill="#fff" stroke="#0b6e72" stroke-width="1.6" paint-order="stroke"/>
+</svg>
