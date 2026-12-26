@@ -14,7 +14,7 @@ FBX / GLB の人型モデルを VRM 1.0 に変換するブラウザアプリ。G
 
 - ノード（node）：glTF のノード。木構造と TRS を持つ。揺れものの対象やプレビューの線もノードと呼ぶ。
 - ジョイント（joint）：スキニングでウェイトを割り当てる先の点。`skins[].joints` に入っているノード。
-- ボーン（bone）：ヒューマノイドのボーン。head と tail の組で、長さを持つ。`state.map` はボーン名から head のノードを引く。
+- ボーン（bone）：ヒューマノイドのボーン。head と tail の組で、長さを持つ。`state.map` はボーン名から head のノードを引く。tail と長さは `bones.js` の `boneSpans` で求め、`state` には持たない。
 
 VRM の仕様にある名前（`humanBones`、SpringBone の `joints`）は、仕様のまま使う。SpringBone の joint を指すときは「SpringBone の joint」と書き、スキンのジョイントと区別する。
 

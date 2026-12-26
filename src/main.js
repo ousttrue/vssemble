@@ -1,6 +1,6 @@
 import { openModel, attachTexture } from './project.js';
 import { check, buildVrm, compose, imageMime } from './vrm.js';
-import { BONES, autoMap } from './humanoid.js';
+import { BONES, autoMap, boneDef } from './humanoid.js';
 import { PRESETS, listMorphs, morphBinds, newExpression, autoExpressions } from './expressions.js';
 import { autoSprings, activeChains, setParam } from './springs.js';
 import { autoColliders } from './colliders.js';
@@ -8,6 +8,7 @@ import { saveSettings, parseSettings, applySettings, settingsName, isSettings, p
 import { toHex, fromHex, shareLook, sharesLook, slots } from './mtoon.js';
 import { listMaterials } from './materials.js';
 import { listNodes } from './nodes.js';
+import { boneSpans } from './bones.js';
 import { toTPose, inspectPose } from './pose.js';
 import { LOOKS, aim, autoOffset, eyeAngles, eyeQuat, guide, toHead, toModel, lookAtOf, lookBinds, lookWeights } from './lookat.js';
 import * as M from './math.js';
@@ -182,11 +183,14 @@ const panels = {
   },
   bones() {
     const nodes = state.doc.json.nodes.map((n, i) => [String(i), n.name ?? `node_${i}`]).filter(([i]) => state.doc.json.nodes[i].mesh === undefined);
-    const row = b => { const s = select([['', '（なし）'], ...nodes], String(state.map[b.name] ?? ''), v => { if (v === '') delete state.map[b.name]; else state.map[b.name] = +v; if (b.name === 'head') { delete state.lookAt.offset; delete state.lookAt.initial; } refit(); viewer.highlight = v === '' ? -1 : +v; viewer.humanNodes = new Set(Object.values(state.map)); viewer.draw(); s.closest('.bone').classList.toggle('missing', b.required && v === ''); applyPose(); status(); }); s.addEventListener('focus', () => { viewer.highlight = state.map[b.name] ?? -1; viewer.draw(); });
-      return h('label', { className: 'bone' + (b.required && state.map[b.name] === undefined ? ' missing' : '') }, h('span', {}, b.label, b.required && h('i', {}, '必須')), s); };
+    const rows = [], mark = name => { const s = boneSpans(state.doc.json, state.map).get(name); viewer.highlight = s?.head ?? -1; viewer.highlightTail = s?.tail; viewer.draw(); };
+    const showSpans = () => { const spans = boneSpans(state.doc.json, state.map), name = i => state.doc.json.nodes[i].name ?? `node_${i}`; // 1つ変えると、ほかのボーンの tail も変わる
+      for (const [b, out] of rows) { const s = spans.get(b.name); out.hidden = !s; if (s) out.textContent = s.tail === null ? 'tail なし' : `→ ${s.tailBone ? `${boneDef.get(s.tailBone).label}（${name(s.tail)}）` : name(s.tail)}　${(s.length * 100).toFixed(1)}\u00a0cm`; } };
+    const row = b => { const out = h('small', {}); rows.push([b, out]); const s = select([['', '（なし）'], ...nodes], String(state.map[b.name] ?? ''), v => { if (v === '') delete state.map[b.name]; else state.map[b.name] = +v; if (b.name === 'head') { delete state.lookAt.offset; delete state.lookAt.initial; } refit(); viewer.humanNodes = new Set(Object.values(state.map)); mark(b.name); showSpans(); s.closest('.bone').classList.toggle('missing', b.required && v === ''); applyPose(); status(); }); s.addEventListener('focus', () => mark(b.name));
+      return h('label', { className: 'bone' + (b.required && state.map[b.name] === undefined ? ' missing' : '') }, h('span', {}, b.label, b.required && h('i', {}, '必須')), s, out); };
     const g = (t, f, openIt) => h('details', { open: openIt }, h('summary', {}, t), BONES.filter(f).map(row));
-    return [h('div', { className: 'head' }, h('h2', {}, 'ボーンの割り当て'), h('button', { className: 'quiet', onclick: () => { state.map = autoMap(state.doc.json); refit(); refresh(); renderPanel(); } }, '自動でやり直す')), h('p', { className: 'sub' }, '項目を選ぶと、割り当てたノードがプレビューで赤く表示されます。'),
-      g('体幹と頭', b => !/^(left|right)/.test(b.name) || /Eye/.test(b.name), true), g('左半身', b => /^left/.test(b.name) && !b.finger && !/Eye/.test(b.name), true), g('右半身', b => /^right/.test(b.name) && !b.finger && !/Eye/.test(b.name), true), g('左手の指', b => /^left/.test(b.name) && b.finger, false), g('右手の指', b => /^right/.test(b.name) && b.finger, false)];
+    const groups = [g('体幹と頭', b => !/^(left|right)/.test(b.name) || /Eye/.test(b.name), true), g('左半身', b => /^left/.test(b.name) && !b.finger && !/Eye/.test(b.name), true), g('右半身', b => /^right/.test(b.name) && !b.finger && !/Eye/.test(b.name), true), g('左手の指', b => /^left/.test(b.name) && b.finger, false), g('右手の指', b => /^right/.test(b.name) && b.finger, false)]; showSpans();
+    return [h('div', { className: 'head' }, h('h2', {}, 'ボーンの割り当て'), h('button', { className: 'quiet', onclick: () => { state.map = autoMap(state.doc.json); viewer.highlight = -1; refit(); refresh(); renderPanel(); } }, '自動でやり直す')), h('p', { className: 'sub' }, 'head になるノードを選びます。下の行は tail と長さで、tail は次のボーンの head から自動で決まります。項目を選ぶと、head から tail までがプレビューで赤く表示されます。'), groups];
   },
   expressions() {
     const morphs = listMorphs(state.doc.json); if (!morphs.length) return [h('h2', {}, '表情'), h('p', {}, 'このモデルにはモーフがないため、表情を設定できません。')];
@@ -257,7 +261,7 @@ function renderPanel() {
   if (!state) return; const p = $('#panel'), y = p.scrollTop, same = p.dataset.tab === tab; p.dataset.tab = tab;
   const select = (b, on) => { b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }, group = document.querySelector(`[role=tab][data-tab=${tab}]`).parentElement.dataset.in; lastTab[group] = tab;
   document.querySelectorAll('[role=tab][data-tab]').forEach(b => select(b, b.dataset.tab === tab)); document.querySelectorAll('[data-group]').forEach(b => select(b, b.dataset.group === group)); document.querySelectorAll('[data-in]').forEach(t => { t.hidden = t.dataset.in !== group; });
-  if (tab !== 'expressions') { active = null; if (tab !== 'gaze') viewer.setWeights([]); } if (tab !== 'gaze') { gazeView = null; if (gaze.follow || looking()) { gaze = { yaw: 0, pitch: 0, follow: false }; applyPose(); } } if (tab !== 'bones') viewer.highlight = -1; if (tab !== 'springs') viewer.stopSwing(); else if (!same) viewer.setSprings(compose(state).json); // ほかのタブでの変更を反映する
+  if (tab !== 'expressions') { active = null; if (tab !== 'gaze') viewer.setWeights([]); } if (tab !== 'gaze') { gazeView = null; if (gaze.follow || looking()) { gaze = { yaw: 0, pitch: 0, follow: false }; applyPose(); } } if (tab !== 'bones') { viewer.highlight = -1; viewer.highlightTail = undefined; } if (tab !== 'springs') viewer.stopSwing(); else if (!same) viewer.setSprings(compose(state).json); // ほかのタブでの変更を反映する
   showSkeleton();
   p.replaceChildren(...panels[tab]().flat(3).filter(Boolean)); p.scrollTop = same ? y : 0; if (tab === 'gaze') showGaze(); else showGuide(); status();
 }

@@ -36,7 +36,7 @@ export class Viewer {
     gl.vertexAttribI4ui(3, 0, 0, 0, 0); // スキンのないメッシュ用。整数の属性は、既定値の型も合わせないと描画されない
     this.white = this.texture(new Uint8Array([255, 255, 255, 255])); this.lineBuf = gl.createBuffer(); this.lineVao = gl.createVertexArray();
     gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf); for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12); }
-    this.cam = { yaw: 0.35, pitch: 0.06, dist: 3, target: [0, 0.8, 0] }; this.prims = []; this.weights = []; this.rotations = new Map(); this.skeleton = false; this.highlight = -1; this.humanNodes = new Set(); this.springNodes = new Set(); this.shapes = false; this.guide = null;
+    this.cam = { yaw: 0.35, pitch: 0.06, dist: 3, target: [0, 0.8, 0] }; this.prims = []; this.weights = []; this.rotations = new Map(); this.skeleton = false; this.highlight = -1; this.highlightTail = undefined; this.humanNodes = new Set(); this.springNodes = new Set(); this.shapes = false; this.guide = null;
     this.controls(); new ResizeObserver(() => this.draw()).observe(canvas);
   }
   texture(px) { const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, px); return t; }
@@ -171,7 +171,8 @@ export class Viewer {
     if (this.skeleton || this.highlight >= 0 || this.shapes || this.guide) {
       const L = this.shapes ? this.shapeLines() : [], P = [], add = (a, i, c) => a.push(...M.position(this.world[i]), ...c), on = new Set([...this.humanNodes]);
       if (this.skeleton) this.json.nodes.forEach((x, i) => { if (!this.world[i] || x.mesh !== undefined) return; const c = this.springNodes.has(i) ? [0.95, 0.55, 0.1] : on.has(i) ? [0.05, 0.5, 0.52] : [0.62, 0.62, 0.66]; x.children?.forEach(k => { if (this.json.nodes[k].mesh === undefined) { add(L, i, c); add(L, k, c); } }); add(P, i, c); });
-      const h = this.highlight; if (h >= 0 && this.world[h]) { const c = [0.93, 0.3, 0.12]; this.json.nodes[h].children?.forEach(k => { add(L, h, c); add(L, k, c); }); P.push(...M.position(this.world[h]), ...c); }
+      // highlightTail は強調する線の終点。undefined なら子ノードすべて、null なら線を引かない
+      const h = this.highlight; if (h >= 0 && this.world[h]) { const c = [0.93, 0.3, 0.12]; const t = this.highlightTail, ends = t === undefined ? this.json.nodes[h].children ?? [] : t === null ? [] : [t]; ends.forEach(k => { add(L, h, c); add(L, k, c); }); if (t >= 0 && this.world[t]) add(P, t, c); P.push(...M.position(this.world[h]), ...c); }
       gl.useProgram(this.line); gl.disable(gl.DEPTH_TEST); gl.uniformMatrix4fv(gl.getUniformLocation(this.line, 'VP'), false, VP); gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
       for (const [d, mode] of [[L, gl.LINES], [P, gl.POINTS]]) if (d.length) { gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.DYNAMIC_DRAW); gl.drawArrays(mode, 0, d.length / 6); }
       if (this.guide) for (const [d, mode] of [[this.guide.lines, gl.LINES], [this.guide.points, gl.POINTS]]) if (d.length) { // 線の太さは変えられないので、ずらして重ね、太く見せる
