@@ -66,6 +66,7 @@ VRM 0.x を開くと、向き、ボーン、表情、視線、揺れもの、素
 | `src/colliders.js` | 体の当たり判定の自動生成 |
 | `src/spring-sim.js` | プレビューでの揺れの計算 |
 | `src/mtoon.js` | 輪郭線、リムライト、発光の値の読み書き |
+| `src/materials.js` | 読み込んだ時点のマテリアルの一覧 |
 | `src/vrm-import.js` | 既存の VRM 1.0 の設定の引き継ぎ |
 | `src/vrm0.js` | VRM 0.x から 1.0 の形への移行 |
 | `src/settings.js` | 設定ファイルの保存と適用 |

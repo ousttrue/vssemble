@@ -6,6 +6,7 @@ import { autoSprings, activeChains, setParam } from './springs.js';
 import { autoColliders } from './colliders.js';
 import { saveSettings, parseSettings, applySettings, settingsName, isSettings, pickSettings, CAPTURED } from './settings.js';
 import { toHex, fromHex, shareLook, sharesLook, slots } from './mtoon.js';
+import { listMaterials } from './materials.js';
 import { toTPose, inspectPose } from './pose.js';
 import { LOOKS, aim, autoOffset, eyeAngles, eyeQuat, guide, toHead, toModel, lookAtOf, lookBinds, lookWeights } from './lookat.js';
 import * as M from './math.js';
@@ -15,7 +16,7 @@ const $ = s => document.querySelector(s);
 function h(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) { if (v === undefined || v === false) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v); }
-  e.append(...kids.flat().filter(x => x !== null && x !== undefined && x !== false)); return e;
+  e.append(...kids.flat(3).filter(x => x !== null && x !== undefined && x !== false)); return e;
 }
 let state = null, viewer = null, files = new Map(), settings = [], tab = 'basic', active = null, armDown = 0, shapes = true, gaze = { yaw: 0, pitch: 0, follow: false };
 const FIRST = { detail: 'model', setup: 'basic' }; let lastTab = { ...FIRST }; // 上の段ごとに、最後に開いたタブ
@@ -55,7 +56,9 @@ async function open(f) {
 }
 async function linkTextures() { let n = 0; // 設定ファイルで指定された画像がなければ、モデルに埋め込まれた画像に戻す
   for (const m of [...state.materials.flatMap(slots), state.thumbnail]) { const f = m.file && !m.bytes && files.get(m.file.toLowerCase().normalize('NFC')); if (f) { const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) continue; n += attachTexture(state, m.file, b); const mats = state.materials.filter(x => x.bytes === b && !x.alphaFixed); if (mats.length) await detectAlpha(mats, b); } }
-  for (const m of state.materials.flatMap(slots)) { if (!m.bytes && m.embedded) Object.assign(m, m.embedded); delete m.embedded; } return n; }
+  for (const m of state.materials.flatMap(slots)) { if (!m.bytes && m.embedded) Object.assign(m, m.embedded); delete m.embedded; }
+  const read = new Map(); for (const t of state.sources?.flat() ?? []) { const key = t.file.toLowerCase().normalize('NFC'), f = !t.bytes && files.get(key); if (!f) continue; if (!read.has(key)) read.set(key, new Uint8Array(await f.arrayBuffer())); if (imageMime(read.get(key))) t.bytes = read.get(key); } // 「モデル詳細」に出す元の画像
+  return n; }
 async function detectAlpha(mats, bytes) {
   const im = await createImageBitmap(new Blob([bytes], { type: imageMime(bytes) }), { premultiplyAlpha: 'none' }), s = Math.min(1, 1024 / Math.max(im.width, im.height)), c = new OffscreenCanvas(Math.max(1, im.width * s | 0), Math.max(1, im.height * s | 0)), x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(im, 0, 0, c.width, c.height); im.close();
   const d = x.getImageData(0, 0, c.width, c.height).data; let clear = 0, mid = 0; for (let i = 3; i < d.length; i += 4) { if (d[i] < 8) clear++; else if (d[i] < 247) mid++; }
@@ -152,6 +155,19 @@ const panels = {
     const none = h('p', { hidden: true }, '一致するモーフがありません。'), norm = s => s.normalize('NFKC').toLowerCase();
     const filter = h('input', { type: 'search', placeholder: '名前で絞り込む', 'aria-label': 'モーフを名前で絞り込む', oninput: () => { const q = norm(filter.value.trim()); for (const r of rows) r.el.hidden = !norm(r.m.name).includes(q); for (const g of groups) g.el.hidden = g.own.every(r => r.el.hidden); none.hidden = groups.some(g => !g.el.hidden); } });
     return [h('div', { className: 'head' }, h('h2', {}, `モーフ（${morphs.length} 個）`), h('button', { className: 'quiet', onclick: () => rows.forEach(r => r.set(r.m.initial)) }, 'すべて初期値に戻す')), h('p', { className: 'sub' }, '元のモデルのモーフを1つずつ動かして確認できます。書き出しには影響しません。'), filter, none, groups.map(g => g.el)];
+  },
+  source() { // 読み込んだ時点の値。編集は「VRMセットアップ」の「素材」で行う
+    const list = listMaterials(state); if (!list.length) return [h('h2', {}, 'マテリアル'), h('p', {}, 'このモデルにはマテリアルがありません。')];
+    const row = (t, ...v) => [h('dt', {}, t), h('dd', {}, v)], num = v => String(+v.toFixed(3)), KIND = { fbx: 'FBX の材質', mtoon: 'トゥーン（MToon）', unlit: '陰影なし（Unlit）', pbr: '写実的（PBR）' };
+    const color = (t, c) => { const hex = toHex(c.map(v => Math.max(0, Math.min(1, v)))), s = h('span', { className: 'swatch' }); s.style.backgroundColor = hex; return row(t, s, hex); };
+    const image = t => { const size = h('small', {}), none = s => h('div', { className: 'none' }, s), src = t.bytes ? URL.createObjectURL(new Blob([t.bytes], { type: imageMime(t.bytes) ?? '' })) : t.uri, done = () => { if (t.bytes) URL.revokeObjectURL(src); };
+      return h('li', {}, src ? h('img', { alt: `${t.label}の画像`, onload: e => { size.textContent = `${e.target.naturalWidth} × ${e.target.naturalHeight}`; done(); }, onerror: e => { e.target.replaceWith(none('表示できない画像')); done(); }, src }) : none(t.unsupported ? '未対応の形式' : '未読み込み'), h('b', {}, t.label), t.file && h('span', {}, t.file), size); };
+    return [h('h2', {}, `マテリアル（${list.length} 個）`), h('p', { className: 'sub' }, `読み込んだ時点の値です${state.info.vrm0 ? '（VRM 0.x の値は 1.0 の形に換算しています）' : ''}。変更は「VRMセットアップ」の「素材」で行います。`),
+      list.map(m => { const l = m.look, fbx = m.kind === 'fbx', glows = l.glowColor.some(v => v > 0); return h('section', { className: 'card' }, h('h3', {}, m.name), h('dl', {}, row('種類', KIND[m.kind]), row('使用メッシュ', m.meshes.join('、') || 'なし'), row('三角形', Math.round(m.triangles).toLocaleString()),
+        !(fbx && m.textures.some(t => t.label === '基本色')) && color('基本色', m.color), m.shade && color('影の色', m.shade), glows && [color('発光の色', l.glowColor), l.glowStrength !== 1 && row('発光の強さ', num(l.glowStrength))],
+        m.kind === 'pbr' && [row('金属 / 粗さ', `${num(m.metallic)} / ${num(m.roughness)}`)], m.kind === 'mtoon' && row('輪郭線', l.outlineMode === 'none' ? 'なし' : l.outlineMode === 'worldCoordinates' ? `${num(l.outlineWidth * 1000)} mm` : `画面の ${num(l.outlineWidth * 100)}%`),
+        row('透明', { OPAQUE: '不透明', MASK: `切り抜き（しきい値 ${num(m.cutoff)}）`, BLEND: '半透明' }[m.alphaMode] ?? m.alphaMode), m.alpha < 1 && row('不透明度', num(m.alpha)), !fbx && row('裏面', m.doubleSided ? '表示する' : '表示しない')),
+        m.textures.length ? h('ul', { className: 'textures' }, m.textures.map(image)) : h('p', { className: 'sub' }, 'テクスチャはありません。')); })];
   },
   bones() {
     const nodes = state.doc.json.nodes.map((n, i) => [String(i), n.name ?? `node_${i}`]).filter(([i]) => state.doc.json.nodes[i].mesh === undefined);
