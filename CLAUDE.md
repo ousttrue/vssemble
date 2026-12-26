@@ -61,7 +61,7 @@ Python のサーバーは使わない。
 - 素材の画像は、基本色を素材自身（`file` / `bytes`）に、法線マップと発光を `maps` に持つ。名前で結び付ける処理は `slots(m)` ですべての枠を回す。
 - サムネイルは、新しく指定した画像を `state.thumbnail` に、読み込んだ VRM の画像の番号を `meta.thumbnailImage` に持つ。前者を優先する。
 - 差分ファイル（`settings.js`）はノードなどを番号でなく名前で記録する。編集できる項目を `state` に足したら、`saveSettings` と `applySettings` にも足す。形式を互換性なく変えるときは `VERSION` を上げる。
-- `compose` は `state.doc` を変更しない。例外的に `pose.js` の姿勢補正だけが `state.doc.json` を直接書き換える。
+- `compose` は `state.doc` を変更しない。例外は2つで、`pose.js` の姿勢補正が `state.doc.json` のノードを、`split.js` のモーフの左右分割が `state.doc` のメッシュを直接書き換える（モーフは末尾に足し、既存の番号は変えない）。どちらも差分ファイルには操作を記録し、適用時にやり直す。
 - `main.js` で `state` を変えたら、出力の見た目に関わる変更は `refresh()`（`compose` からやり直す）、検査結果だけなら `status()`、パネルの表示項目が変わるなら `renderPanel()` を呼ぶ。
 - タブは2階層。「モデル詳細」（`data-in="detail"`）は読み込んだモデルを見るだけで `state` を変えない。編集は「VRMセットアップ」（`data-in="setup"`）に置く。元のマテリアルは `state.doc` と、FBX の元の画像を持つ `state.sources` から `materials.js` で作り、編集後の `state.materials` は使わない。
 - 視線の計算は `lookat.js` に置く。`offsetFromHeadBone` は頭ボーンのローカル座標で、画面では `toModel` / `toHead` でモデル空間の向きに換算する。`lookAt.offset` は画面で決めた値、`lookAt.raw.offset` は読み込んだ値、どちらもなければ両目の中点。`horizontal` / `vertical` は `outputScale`、`horizontalInput` / `verticalInput` は `inputMaxValue`。

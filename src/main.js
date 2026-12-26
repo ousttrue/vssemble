@@ -9,6 +9,7 @@ import { toHex, fromHex, shareLook, sharesLook, slots } from './mtoon.js';
 import { listMaterials } from './materials.js';
 import { listNodes } from './nodes.js';
 import { boneSpans } from './bones.js';
+import { missingWinks, splitBlink } from './split.js';
 import { MUSCLES, muscleRotation, toDegrees, toRatio } from './muscles.js';
 import { toTPose, inspectPose } from './pose.js';
 import { LOOKS, aim, autoOffset, eyeAngles, eyeQuat, guide, toHead, toModel, lookAtOf, lookBinds, lookWeights } from './lookat.js';
@@ -208,9 +209,11 @@ const panels = {
     const e = state.expressions[cur], info = PRESETS.find(p => p[0] === cur), show = () => { showFace(); status(); };
     const chips = g => h('div', { className: 'chips' }, h('span', {}, g), h('div', {}, names.filter(n => g === '追加' ? state.expressions[n].custom : PRESETS.find(p => p[0] === n)?.[2] === g).map(n => h('button', { className: (n === cur ? 'on' : '') + (state.expressions[n].binds.length || state.expressions[n].extra ? '' : ' empty'), 'aria-pressed': String(n === cur), title: n, onclick: () => { preview(n); renderPanel(); } }, PRESETS.find(p => p[0] === n)?.[1] ?? n))));
     const ov = (k, t) => field(t, select([['none', '抑制しない'], ['block', '止める'], ['blend', '弱める']], e[k], v => { e[k] = v; show(); }));
+    const lack = missingWinks(state).map(k => PRESETS.find(p => p[0] === k)[1]), split = lack.length > 0 && h('section', { className: 'card' }, h('p', { className: 'sub' }, `まばたきの「${lack.join('」「')}」がありません。「両目」のモーフを顔の中心で左右に分けて作れます。`),
+      h('button', { onclick: async () => { try { const made = splitBlink(state); notice(''); preview(made[0]); await refresh(); renderPanel(); } catch (x) { fail(x); } } }, 'モーフの左右分割版を生成'));
     const nameInput = h('input', { placeholder: '新しい表情の名前', 'aria-label': '新しい表情の名前' });
     return [h('div', { className: 'head' }, h('h2', {}, '表情'), h('button', { className: 'quiet', onclick: () => { state.expressions = autoExpressions(state.doc); preview('happy'); status(); renderPanel(); } }, '自動でやり直す')),
-      ['感情', '口', 'まばたき', '視線', 'その他'].map(chips), names.some(n => state.expressions[n].custom) && chips('追加'),
+      ['感情', '口', 'まばたき', '視線', 'その他'].map(chips), names.some(n => state.expressions[n].custom) && chips('追加'), split,
       h('form', { className: 'add', onsubmit: ev => { ev.preventDefault(); const n = nameInput.value.trim(); if (!n) return; if (state.expressions[n]) return notice('同じ名前の表情があります。'); notice(''); state.expressions[n] = { ...newExpression(), custom: true }; preview(n); renderPanel(); } }, nameInput, h('button', { className: 'quiet' }, '追加')),
       h('section', { className: 'card' }, h('div', { className: 'head' }, h('h3', {}, `${info ? `${info[2] === 'その他' ? '' : info[2] + '：'}${info[1]}` : cur}`), info ? h('code', {}, cur) : h('button', { className: 'quiet', onclick: () => { delete state.expressions[cur]; preview('happy'); renderPanel(); } }, 'この表情を削除')),
         e.extra && h('p', { className: 'sub' }, '元のVRMの、色やテクスチャを変える設定を引き継ぎます（プレビューには表示されません）。'), !e.binds.length && !e.extra && h('p', { className: 'sub' }, 'モーフが割り当てられていません。空のプリセットは書き出されません。'),

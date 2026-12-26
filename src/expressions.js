@@ -12,7 +12,7 @@ const RULES = {
   relaxed: [/^(relaxed|fun)$/, /all.*fun/, /eye.*smile2/, /^(なごみ|和み)$/], surprised: [/^surprised?$/, /(all|eye|face).*surprised?/, /^びっくり$/],
   aa: [/^(a|aa|あ)$/, /(vrc|v|mth|mouth)[._ ]*(a|aa)$/], ih: [/^(i|ih|い)$/, /(vrc|v|mth|mouth)[._ ]*(i|ih)$/], ou: [/^(u|ou|う)$/, /(vrc|v|mth|mouth)[._ ]*(u|ou)$/], ee: [/^(e|ee|え)$/, /(vrc|v|mth|mouth)[._ ]*(e|ee)$/], oh: [/^(o|oh|お)$/, /(vrc|v|mth|mouth)[._ ]*(o|oh)$/],
   blink: [/^(blink|まばたき)$/, /(eye|eyes|fcl_eye|vrc)[._ ]*(blink|close)$/],
-  blinkLeft: [/(blink|wink|close)[._ ]*(l|left)$/, /^ウィンク$/], blinkRight: [/(blink|wink|close)[._ ]*(r|right)$/, /^ウィンク右$/],
+  blinkLeft: [/(blink|wink|close|まばたき)[._ ]*(l|left)$/, /^ウィンク$/], blinkRight: [/(blink|wink|close|まばたき)[._ ]*(r|right)$/, /^ウィンク右$/],
   lookUp: [/look[._ ]*up$/], lookDown: [/look[._ ]*down$/], lookLeft: [/look[._ ]*left$/], lookRight: [/look[._ ]*right$/],
 };
 export function listMorphs(json) {

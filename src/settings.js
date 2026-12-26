@@ -5,6 +5,7 @@ import { autoSprings } from './springs.js';
 import { autoColliders } from './colliders.js';
 import { LOOK, slots } from './mtoon.js';
 import { toTPose } from './pose.js';
+import { splitMorph } from './split.js';
 import { ENUMS, isVrm1 } from './vrm-import.js';
 import { defaultLookAt, defaultMeta, imageMime } from './vrm.js';
 
@@ -40,6 +41,7 @@ export function saveSettings(state) {
   const bones = {}; for (const { name } of BONES) if (state.map[name] !== undefined) bones[name] = node.key(state.map[name]); else if (auto[name] !== undefined) bones[name] = null; // null は「割り当てない」
   return {
     format: 'vssemble', version: VERSION, tpose: !!state.tpose, meta: Object.fromEntries(Object.keys(defaultMeta()).map(k => [k, state.meta[k]])), ...(state.thumbnail.file && { thumbnail: state.thumbnail.captured ? toDataUrl(state.thumbnail.bytes) : state.thumbnail.file }), bones, lookAt: { type: state.lookAt.type, horizontal: state.lookAt.horizontal, vertical: state.lookAt.vertical, horizontalInput: state.lookAt.horizontalInput, verticalInput: state.lookAt.verticalInput, ...(state.lookAt.offset && { offset: state.lookAt.offset }) },
+    ...(state.splits.length && { splitMorphs: state.splits.map(s => morph.key(s)) }), // 左右に分けた元のモーフ。分けたモーフは、適用するときに作り直す
     expressions: Object.fromEntries(Object.entries(state.expressions).map(([k, e]) => [k, { ...(e.custom && { custom: true }), morphs: e.binds.map(b => ({ morph: morph.key(b), weight: b.weight })), isBinary: e.isBinary, ...Object.fromEntries(OVERRIDES.map(o => [o, e[o]])) }])),
     springs: Object.fromEntries(state.springs.map(g => [g.kind, { on: g.on, ...Object.fromEntries(Object.keys(SPRING).map(k => [k, g[k]])), collide: g.collide, off: g.chains.filter(c => !c.on).map(c => node.key(c.nodes[0])) }])),
     colliders: Object.fromEntries(state.colliders.map(({ part, on, size }) => [part, { on, size }])),
@@ -57,7 +59,7 @@ export function parseSettings(text) {
 // 書かれている項目だけを適用する。手で書いた一部だけのファイルでもよい。見つからない名前や不正な値は state.warnings で知らせる
 export function applySettings(state, s) {
   if (isVrm1(state.doc.json)) { state.warnings.push('VRMには差分ファイルを適用しません。VRM自身の設定を引き継ぎます'); return; }
-  const { json } = state.doc, node = nodeNames(json), mat = materialNames(json), morph = morphNames(json), missing = [], invalid = [];
+  const { json } = state.doc, node = nodeNames(json), mat = materialNames(json), missing = [], invalid = []; let morph = morphNames(json);
   const obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {}, entries = v => Object.entries(obj(v)).filter(([k]) => k !== '__proto__');
   // 値が正しければ target に入れる
   const take = (target, src, k, ok, where) => { if (!Object.hasOwn(src, k)) return; if (ok(src[k])) target[k] = src[k]; else invalid.push(`${where}.${k}`); };
@@ -76,6 +78,7 @@ export function applySettings(state, s) {
   take(state.lookAt, obj(s.lookAt), 'type', oneOf('bone', 'expression'), 'lookAt'); for (const k of ['horizontal', 'vertical']) take(state.lookAt, obj(s.lookAt), k, within(0, 90), 'lookAt'); take(state.lookAt, obj(s.lookAt), 'horizontalInput', within(1, 180), 'lookAt'); take(state.lookAt, obj(s.lookAt), 'verticalInput', within(1, 90), 'lookAt');
   take(state.lookAt, obj(s.lookAt), 'offset', v => Array.isArray(v) && v.length === 3 && v.every(within(-10, 10)), 'lookAt'); // 頭ボーンのローカル座標（メートル）
 
+  for (const k of Array.isArray(s.splitMorphs) ? s.splitMorphs : []) { const hit = morph.find(k); if (hit) { splitMorph(state, hit); morph = morphNames(json); } else missing.push(`モーフ「${k}」`); }
   for (const [k, v] of entries(s.expressions)) {
     const src = obj(v), preset = PRESETS.some(p => p[0] === k), e = { ...newExpression(), ...(!preset && { custom: true }) };
     for (const m of Array.isArray(src.morphs) ? src.morphs : []) { const hit = morph.find(m?.morph); if (!hit) missing.push(`モーフ「${m?.morph}」`); else e.binds.push({ node: hit.node, index: hit.index, weight: within(0, 1)(m.weight) ? m.weight : 1 }); }
