@@ -62,8 +62,9 @@ Python のサーバーは使わない。
 - サムネイルは、新しく指定した画像を `state.thumbnail` に、読み込んだ VRM の画像の番号を `meta.thumbnailImage` に持つ。前者を優先する。
 - 差分ファイル（`settings.js`）はノードなどを番号でなく名前で記録する。編集できる項目を `state` に足したら、`saveSettings` と `applySettings` にも足す。形式を互換性なく変えるときは `VERSION` を上げる。
 - `compose` は `state.doc` を変更しない。例外は2つで、`pose.js` の姿勢補正が `state.doc.json` のノードを、`split.js` のモーフの左右分割が `state.doc` のメッシュを直接書き換える（モーフは末尾に足し、既存の番号は変えない）。どちらも差分ファイルには操作を記録し、適用時にやり直す。
+- モーフで変形した形の固定は `state.baked` に値を持ち、`compose` が `bake.js` の `applyBake` で頂点に書き込む。`state.doc` は元の形のまま。頂点から体の太さなどを見積もる処理には `bakedDoc(state)` を渡す。
 - `main.js` で `state` を変えたら、出力の見た目に関わる変更は `refresh()`（`compose` からやり直す）、検査結果だけなら `status()`、パネルの表示項目が変わるなら `renderPanel()` を呼ぶ。
-- タブは2階層。「モデル詳細」（`data-in="detail"`）は読み込んだモデルを見るだけで `state` を変えない。編集は「VRMセットアップ」（`data-in="setup"`）に置く。元のマテリアルは `state.doc` と、FBX の元の画像を持つ `state.sources` から `materials.js` で作り、編集後の `state.materials` は使わない。
+- タブは2階層。「モデル詳細」（`data-in="detail"`）は読み込んだモデルを見る所で、`state` を変えるのは「モーフ」の固定（bake）だけ。編集は「VRMセットアップ」（`data-in="setup"`）に置く。元のマテリアルは `state.doc` と、FBX の元の画像を持つ `state.sources` から `materials.js` で作り、編集後の `state.materials` は使わない。
 - 視線の計算は `lookat.js` に置く。`offsetFromHeadBone` は頭ボーンのローカル座標で、画面では `toModel` / `toHead` でモデル空間の向きに換算する。`lookAt.offset` は画面で決めた値、`lookAt.raw.offset` は読み込んだ値、どちらもなければ両目の中点。`horizontal` / `vertical` は `outputScale`、`horizontalInput` / `verticalInput` は `inputMaxValue`。
 - 表情とモーフの確認（`setWeights`。初期ウェイトに加算する）、腕の上げ下げ、視線、マッスルの確認（`setRotations`。軸は初期姿勢のモデル空間で書き、祖先の回転について動く）、左右に回す揺れの確認（`startSwing`）はプレビュー専用で、書き出しには影響しない。
 - DOM に触れてよいのは `main.js` と `viewer.js` だけ。ほかは Node.js でもそのまま動くように保つ。

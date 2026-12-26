@@ -6,6 +6,7 @@ import { autoColliders } from './colliders.js';
 import { LOOK, slots } from './mtoon.js';
 import { toTPose } from './pose.js';
 import { splitMorph } from './split.js';
+import { bakedDoc } from './bake.js';
 import { ENUMS, isVrm1 } from './vrm-import.js';
 import { defaultLookAt, defaultMeta, imageMime } from './vrm.js';
 
@@ -42,6 +43,7 @@ export function saveSettings(state) {
   return {
     format: 'vssemble', version: VERSION, tpose: !!state.tpose, meta: Object.fromEntries(Object.keys(defaultMeta()).map(k => [k, state.meta[k]])), ...(state.thumbnail.file && { thumbnail: state.thumbnail.captured ? toDataUrl(state.thumbnail.bytes) : state.thumbnail.file }), bones, lookAt: { type: state.lookAt.type, horizontal: state.lookAt.horizontal, vertical: state.lookAt.vertical, horizontalInput: state.lookAt.horizontalInput, verticalInput: state.lookAt.verticalInput, ...(state.lookAt.offset && { offset: state.lookAt.offset }) },
     ...(state.splits.length && { splitMorphs: state.splits.map(s => morph.key(s)) }), // 左右に分けた元のモーフ。分けたモーフは、適用するときに作り直す
+    ...(state.baked.length && { bakedMorphs: state.baked.map(b => ({ morph: morph.key(b), weight: b.weight })) }), // 形を固定したモーフ
     expressions: Object.fromEntries(Object.entries(state.expressions).map(([k, e]) => [k, { ...(e.custom && { custom: true }), morphs: e.binds.map(b => ({ morph: morph.key(b), weight: b.weight })), isBinary: e.isBinary, ...Object.fromEntries(OVERRIDES.map(o => [o, e[o]])) }])),
     springs: Object.fromEntries(state.springs.map(g => [g.kind, { on: g.on, ...Object.fromEntries(Object.keys(SPRING).map(k => [k, g[k]])), collide: g.collide, off: g.chains.filter(c => !c.on).map(c => node.key(c.nodes[0])) }])),
     colliders: Object.fromEntries(state.colliders.map(({ part, on, size }) => [part, { on, size }])),
@@ -79,6 +81,7 @@ export function applySettings(state, s) {
   take(state.lookAt, obj(s.lookAt), 'offset', v => Array.isArray(v) && v.length === 3 && v.every(within(-10, 10)), 'lookAt'); // 頭ボーンのローカル座標（メートル）
 
   for (const k of Array.isArray(s.splitMorphs) ? s.splitMorphs : []) { const hit = morph.find(k); if (hit) { splitMorph(state, hit); morph = morphNames(json); } else missing.push(`モーフ「${k}」`); }
+  if (Array.isArray(s.bakedMorphs)) state.baked = s.bakedMorphs.flatMap(b => { const hit = morph.find(b?.morph); if (!hit) missing.push(`モーフ「${b?.morph}」`); else if (!within(-10, 10)(b.weight)) invalid.push(`bakedMorphs.${b.morph}`); else return [{ node: hit.node, index: hit.index, weight: b.weight }]; return []; });
   for (const [k, v] of entries(s.expressions)) {
     const src = obj(v), preset = PRESETS.some(p => p[0] === k), e = { ...newExpression(), ...(!preset && { custom: true }) };
     for (const m of Array.isArray(src.morphs) ? src.morphs : []) { const hit = morph.find(m?.morph); if (!hit) missing.push(`モーフ「${m?.morph}」`); else e.binds.push({ node: hit.node, index: hit.index, weight: within(0, 1)(m.weight) ? m.weight : 1 }); }
@@ -93,7 +96,7 @@ export function applySettings(state, s) {
     take(g, src, 'on', bool, `springs.${k}`); if (g.hits.length) take(g, src, 'collide', bool, `springs.${k}`); for (const [p, max] of Object.entries(SPRING)) take(g, src, p, within(0, max), `springs.${k}`);
     for (const n of Array.isArray(src.off) ? src.off : []) { const c = g.chains.find(x => node.key(x.nodes[0]) === n); if (c) c.on = false; else missing.push(`揺れもの「${n}」`); }
   }
-  state.colliders = autoColliders(state.doc, state.map, state.springs, state.colliders);
+  state.colliders = autoColliders(bakedDoc(state), state.map, state.springs, state.colliders);
   for (const [k, v] of entries(s.colliders)) { const p = state.colliders.find(x => x.part === k); if (!p) { missing.push(`当たり判定「${k}」`); continue; } take(p, obj(v), 'on', bool, `colliders.${k}`); take(p, obj(v), 'size', within(0.1, 10), `colliders.${k}`); }
 
   for (const [k, v] of entries(s.materials)) {

@@ -28,7 +28,7 @@ export async function openModel(name, buffer) {
   const fbx = /\.fbx$/i.test(name);
   const image = t => ({ file: t?.file ?? '', bytes: imageMime(t?.bytes) ? t.bytes : null }); // 埋め込みでも、TGA などは使えない
   const materials = (doc.json.materials ?? []).map((m, i) => ({ ...image(textures[i]), maps: { normal: { ...image(textures[i]?.normal), scale: textures[i]?.normal?.scale ?? 1 }, glow: image(textures[i]?.glow) }, shading: fbx || m.extensions?.VRMC_materials_mtoon ? 'mtoon' : m.extensions?.KHR_materials_unlit ? 'unlit' : 'mtoon', alphaMode: m.alphaMode ?? 'OPAQUE', doubleSided: m.doubleSided ?? false, shade: 0.8, look: readLook(m) }));
-  const state = { name, doc, map, meta, materials, sources: fbx ? sourceImages(textures) : null, lookAt: defaultLookAt(map), expressions: autoExpressions(doc), springs, colliders: autoColliders(doc, map, springs), firstPerson: new Map(), splits: [], thumbnail: { file: '', bytes: null }, warnings, info };
+  const state = { name, doc, map, meta, materials, sources: fbx ? sourceImages(textures) : null, lookAt: defaultLookAt(map), expressions: autoExpressions(doc), springs, colliders: autoColliders(doc, map, springs), firstPerson: new Map(), splits: [], baked: [], thumbnail: { file: '', bytes: null }, warnings, info };
   if (isVrm1(doc.json)) importVrm(state);
   return state;
 }

@@ -5,6 +5,7 @@ import { checkHumanoid } from './humanoid.js';
 import { inspectPose, worldMatrices } from './pose.js';
 import { buildSprings, checkSprings } from './springs.js';
 import { readLook, slots, writeLook } from './mtoon.js';
+import { applyBake } from './bake.js';
 import * as M from './math.js';
 
 export const LICENSE_URL = 'https://vrm.dev/licenses/1.0/';
@@ -40,8 +41,8 @@ export function buildVrm(state) {
   return writeGlb(compose(state));
 }
 // プレビューと書き出しの両方がこの結果を使う
-export function compose({ doc, map, expressions, springs, colliders, meta, lookAt, materials, firstPerson, thumbnail }) {
-  const json = structuredClone(doc.json), w = new BinWriter(json, doc.bin);
+export function compose({ doc, map, expressions, springs, colliders, meta, lookAt, materials, firstPerson, thumbnail, baked }) {
+  const json = structuredClone(doc.json), w = new BinWriter(json, doc.bin); applyBake({ doc, baked }, json, w);
   delete json.animations; json.asset.generator = 'vssemble';
   const ext = new Set(json.extensionsUsed ?? []); for (const e of ['VRM', 'VRMC_vrm', 'VRMC_springBone', 'VRMC_materials_mtoon', EXTENDED]) { ext.delete(e); delete json.extensions?.[e]; } // ノードの VRMC_node_constraint などは、そのまま残す
   // テクスチャとマテリアル

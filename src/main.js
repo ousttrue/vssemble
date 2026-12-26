@@ -10,6 +10,7 @@ import { listMaterials } from './materials.js';
 import { listNodes } from './nodes.js';
 import { boneSpans } from './bones.js';
 import { missingWinks, splitBlink } from './split.js';
+import { bakeMorphs, bakedDoc, unbakeMorphs } from './bake.js';
 import { MUSCLES, muscleRotation, toDegrees, toRatio } from './muscles.js';
 import { toTPose, inspectPose } from './pose.js';
 import { LOOKS, aim, autoOffset, eyeAngles, eyeQuat, guide, toHead, toModel, lookAtOf, lookBinds, lookWeights } from './lookat.js';
@@ -161,15 +162,18 @@ const panels = {
     const filter = h('input', { type: 'search', placeholder: '名前で絞り込む', 'aria-label': 'ノードを名前で絞り込む', oninput: () => { const q = norm(filter.value.trim()); for (const r of rows) r.el.hidden = !norm(`${r.x.name}\n${r.x.bone}`).includes(q); none.hidden = rows.some(r => !r.el.hidden); if (open?.button.parentElement.hidden) { close(); viewer.draw(); } } });
     return [h('h2', {}, `ノード（${n(nodes.length)} 個）`), h('p', { className: 'sub' }, `選ぶと、プレビューで赤く表示します。緑の文字は、割り当て済みのボーンです。右の数字は、ジョイント（${n(nodes.filter(x => x.joint).length)} 個）のウェイトがある頂点の数です。`), filter, none, h('ul', { className: 'tree' }, rows.map(r => r.el))];
   },
-  morphs() { // 元のモーフを1つずつ動かす。プレビュー専用で、タブを離れると初期値に戻る
-    const morphs = listMorphs(state.doc.json); if (!morphs.length) return [h('h2', {}, 'モーフ'), h('p', {}, 'このモデルにはモーフがありません。')];
+  morphs(start) { // start は、固定を取り消したときに戻すスライダーの値。 モーフを1つずつ動かす。固定しなければプレビュー専用で、タブを離れると初期値に戻る
+    const morphs = listMorphs(state.doc.json).map(m => state.baked.length ? { ...m, initial: 0 } : m); if (!morphs.length) return [h('h2', {}, 'モーフ'), h('p', {}, 'このモデルにはモーフがありません。')];
     const values = new Map(); let raf = 0; const show = () => { raf ||= requestAnimationFrame(() => { raf = 0; if (tab === 'morphs') viewer.setWeights(morphBinds(values)); }); };
-    const rows = morphs.map(m => { const out = h('output', {}), input = h('input', { type: 'range', min: Math.min(0, m.initial), max: Math.max(1, m.initial), step: 0.01, 'aria-label': `${m.name}（${m.mesh}）`, oninput: () => set(+input.value) });
-      const set = v => { values.set(m, v); input.value = v; out.textContent = v.toFixed(2); show(); }; set(m.initial); return { m, set, el: h('label', { className: 'slide morph' }, h('span', {}, m.name), input, out) }; });
+    const fix = h('button', { onclick: () => { bakeMorphs(state, values); rebuild(); } }, '今の形を固定（bake）'), rebuild = async start => { viewer.weights = []; refit(); await refresh(); renderPanel(start); };
+    const rows = morphs.map(m => { const from = start?.get(`${m.node}:${m.index}`) ?? m.initial, out = h('output', {}), input = h('input', { type: 'range', min: Math.min(0, m.initial, from), max: Math.max(1, m.initial, from), step: 0.01, 'aria-label': `${m.name}（${m.mesh}）`, oninput: () => set(+input.value) });
+      const set = v => { values.set(m, v); input.value = v; out.textContent = v.toFixed(2); fix.disabled = ![...values].some(([k, x]) => x || k.initial); show(); }; set(from); return { m, set, el: h('label', { className: 'slide morph' }, h('span', {}, m.name), input, out) }; });
     const groups = [...new Set(morphs.map(m => m.node))].map(node => { const own = rows.filter(r => r.m.node === node); return { own, el: h('details', { open: true }, h('summary', {}, `${own[0].m.mesh || `node_${node}`}（${own.length} 個）`), own.map(r => r.el)) }; });
     const none = h('p', { hidden: true }, '一致するモーフがありません。'), norm = s => s.normalize('NFKC').toLowerCase();
     const filter = h('input', { type: 'search', placeholder: '名前で絞り込む', 'aria-label': 'モーフを名前で絞り込む', oninput: () => { const q = norm(filter.value.trim()); for (const r of rows) r.el.hidden = !norm(r.m.name).includes(q); for (const g of groups) g.el.hidden = g.own.every(r => r.el.hidden); none.hidden = groups.some(g => !g.el.hidden); } });
-    return [h('div', { className: 'head' }, h('h2', {}, `モーフ（${morphs.length} 個）`), h('button', { className: 'quiet', onclick: () => rows.forEach(r => r.set(r.m.initial)) }, 'すべて初期値に戻す')), h('p', { className: 'sub' }, '元のモデルのモーフを1つずつ動かして確認できます。書き出しには影響しません。'), filter, none, groups.map(g => g.el)];
+    return [h('div', { className: 'head' }, h('h2', {}, `モーフ（${morphs.length} 個）`), h('button', { className: 'quiet', onclick: () => rows.forEach(r => r.set(r.m.initial)) }, 'すべて初期値に戻す')), h('p', { className: 'sub' }, 'モーフを1つずつ動かして確認できます。固定しなければ、書き出しには影響しません。'),
+      h('section', { className: 'card' }, h('p', { className: 'sub' }, 'スライダーで作った形を、すべてのスライダーが 0 のときの形にします。服の丈など、変形した状態の VRM を書き出すときに使います。'), fix,
+        state.baked.length > 0 && [h('p', {}, '固定済み：', state.baked.filter(b => b.weight).map(b => `${morphs.find(m => m.node === b.node && m.index === b.index).name} ${+b.weight.toFixed(2)}`).join('、') || 'すべて 0'), h('button', { onclick: () => rebuild(unbakeMorphs(state, values)) }, '固定を取り消す')]), filter, none, groups.map(g => g.el)];
   },
   source() { // 読み込んだ時点の値。編集は「VRMセットアップ」の「素材」で行う
     const list = listMaterials(state); if (!list.length) return [h('h2', {}, 'マテリアル'), h('p', {}, 'このモデルにはマテリアルがありません。')];
@@ -225,7 +229,7 @@ const panels = {
   springs() {
     const name = i => state.doc.json.nodes[i].name ?? `node_${i}`, show = () => { viewer.setSprings(compose(state).json); showSprings(); status(); }, swinging = viewer.swing && !viewer.swing.end;
     const slider = (g, k, t, max, hint, min = 0) => { const out = h('output', {}, g[k].toFixed(2)); return h('div', { className: 'slide' }, h('span', {}, t), h('input', { type: 'range', min, max, step: 0.01, value: g[k], 'aria-label': `${g.label}の${t}`, title: hint, oninput: e => { setParam(g, k, +e.target.value); out.textContent = g[k].toFixed(2); }, onchange: show }), out); };
-    return [h('div', { className: 'head' }, h('h2', {}, '揺れもの'), h('button', { className: 'quiet', onclick: () => { state.springs = autoSprings(state.doc, state.map); state.colliders = autoColliders(state.doc, state.map, state.springs); show(); renderPanel(); } }, '自動でやり直す')),
+    return [h('div', { className: 'head' }, h('h2', {}, '揺れもの'), h('button', { className: 'quiet', onclick: () => { state.springs = autoSprings(state.doc, state.map); state.colliders = autoColliders(bakedDoc(state), state.map, state.springs); show(); renderPanel(); } }, '自動でやり直す')),
       h('p', { className: 'sub' }, state.springs.length ? '揺らすノードはプレビューにオレンジで表示します。値を変えながら動きを確認できます。' : '揺らせるノードが見つかりませんでした。ボーンに割り当てていないジョイントに、髪や服のウェイトが必要です。'),
       state.springs.length > 0 && h('button', { 'aria-pressed': String(!!swinging), onclick: () => { if (swinging) viewer.stopSwing(); else { viewer.setSprings(compose(state).json); viewer.startSwing(); } renderPanel(); } }, swinging ? '止める' : '左右に回して揺らす'),
       state.springs.map(g => h('section', { className: 'card' }, toggle(`${g.label}（${g.chains.length} 本）`, g.on, v => { g.on = v; show(); renderPanel(); }),
@@ -269,15 +273,15 @@ const panels = {
       [['allowRedistribution', '再配布を許可'], ['allowExcessivelyViolentUsage', '過度な暴力表現を許可'], ['allowExcessivelySexualUsage', '過度な性的表現を許可'], ['allowPoliticalOrReligiousUsage', '政治・宗教目的の利用を許可'], ['allowAntisocialOrHateUsage', '反社会的・憎悪表現を許可']].map(([k, t]) => toggle(t, m[k], v => { m[k] = v; })), input('otherLicenseUrl', 'その他ライセンスのURL')];
   },
 };
-function renderPanel() {
+function renderPanel(start) {
   if (!state) return; const p = $('#panel'), y = p.scrollTop, same = p.dataset.tab === tab; p.dataset.tab = tab;
   const select = (b, on) => { b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }, group = document.querySelector(`[role=tab][data-tab=${tab}]`).parentElement.dataset.in; lastTab[group] = tab;
   document.querySelectorAll('[role=tab][data-tab]').forEach(b => select(b, b.dataset.tab === tab)); document.querySelectorAll('[data-group]').forEach(b => select(b, b.dataset.group === group)); document.querySelectorAll('[data-in]').forEach(t => { t.hidden = t.dataset.in !== group; });
   if (tab !== 'expressions') { active = null; if (tab !== 'gaze') viewer.setWeights([]); } if (tab !== 'gaze') { gazeView = null; if (gaze.follow || looking()) { gaze = { yaw: 0, pitch: 0, follow: false }; applyPose(); } } if (tab !== 'humanoid') { viewer.highlight = -1; viewer.highlightTail = undefined; if (muscles.size) { muscles.clear(); applyPose(); } } if (tab !== 'springs') viewer.stopSwing(); else if (!same) viewer.setSprings(compose(state).json); // ほかのタブでの変更を反映する
   showSkeleton();
-  p.replaceChildren(...panels[tab]().flat(3).filter(Boolean)); p.scrollTop = same ? y : 0; if (tab === 'gaze') showGaze(); else showGuide(); status();
+  p.replaceChildren(...panels[tab](start).flat(3).filter(Boolean)); p.scrollTop = same ? y : 0; if (tab === 'gaze') showGaze(); else showGuide(); status();
 }
-const refit = () => { state.colliders = autoColliders(state.doc, state.map, state.springs, state.colliders); }; // 割り当てが変わったら、当たり判定を付け直す
+const refit = () => { state.colliders = autoColliders(bakedDoc(state), state.map, state.springs, state.colliders); }; // 割り当てが変わったら、当たり判定を付け直す
 function showSkeleton() { viewer.skeleton = $('#skeleton').checked || tab === 'humanoid' || tab === 'nodes' || (tab === 'springs' && !(viewer.swing && !viewer.swing.end)); showSprings(); } // 揺らしている間は、見た目を確認できるようにノードの線を隠す
 function showSprings() { viewer.shapes = tab === 'springs' && shapes; viewer.springNodes = new Set(tab === 'springs' ? activeChains(state.springs).flatMap(c => c.nodes) : []); viewer.draw(); }
 function applyPose() { const a = armDown * Math.PI / 360, m = new Map(), used = new Set([...muscles.keys()].map(k => k.split('.')[0])); if (state) for (const b of used) if (state.map[b] !== undefined) m.set(state.map[b], muscleRotation(b, muscles));
