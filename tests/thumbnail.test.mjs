@@ -15,7 +15,7 @@ test('サムネイルを付け、差し替え、外せる', async () => {
   const shared = await open(0); shared.thumbnail.bytes = PNG(9); assert.deepEqual(out(shared), { i: 2, n: 9, count: 3, source: 0 }); // 素材の画像は書き換えない
   delete own.meta.thumbnailImage; own.thumbnail = { file: '', bytes: null }; assert.equal(out(own).i, undefined);
 });
-test('設定ファイルに、画像の名前か撮影した画像を記録する', async () => {
+test('差分ファイルに、画像の名前か撮影した画像を記録する', async () => {
   const a = await open(), b = await open(); a.thumbnail = { file: 'T.png', bytes: PNG(9) }; applySettings(b, saveSettings(a)); assert.deepEqual(b.thumbnail, { file: 'T.png', bytes: null }); assert.ok(check(b).warnings.some(w => /サムネイル「T\.png」/.test(w))); assert.equal(attachTexture(b, 't.PNG', PNG(9)), 1); assert.equal(out(b).n, 9);
   a.thumbnail = { file: '撮影', bytes: new Uint8Array(20000).map((_, i) => PNG(9)[i] ?? i), captured: true }; applySettings(b, JSON.parse(JSON.stringify(saveSettings(a)))); assert.deepEqual(b.thumbnail.bytes, a.thumbnail.bytes); assert.ok(b.thumbnail.captured);
   for (const thumbnail of [3, 'data:image/png;base64,AAAA', 'data:image/png;base64,%%']) { const s = await open(); applySettings(s, { format: 'vssemble', version: 1, thumbnail }); assert.equal(s.thumbnail.bytes, null); assert.match(s.warnings.at(-1), /thumbnail/); }

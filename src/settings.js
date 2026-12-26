@@ -1,4 +1,4 @@
-// 編集内容 ↔ 設定ファイル（モデル名.vssemble.json、なければ共通の vssemble.json）。モデルを作り直しても使えるよう、番号ではなく名前で記録する
+// 編集内容 ↔ 差分ファイル（モデル名.vssemble.json、なければ共通の vssemble.json）。モデルを作り直しても使えるよう、番号ではなく名前で記録する
 import { BONES, autoMap } from './humanoid.js';
 import { PRESETS, listMorphs, newExpression } from './expressions.js';
 import { autoSprings } from './springs.js';
@@ -14,7 +14,7 @@ const VERSION = 1, OVERRIDES = ['overrideBlink', 'overrideLookAt', 'overrideMout
 const key = s => s.toLowerCase().normalize('NFC');
 export const settingsName = model => model.replace(/\.[^.]+$/, '') + SETTINGS_EXT;
 export const isSettings = name => key(name).endsWith(SETTINGS_EXT) || key(name) === SHARED;
-// モデルに使う設定ファイルを選び、paths の番号を返す（なければ -1）。パスは「フォルダ/ファイル名」
+// モデルに使う差分ファイルを選び、paths の番号を返す（なければ -1）。パスは「フォルダ/ファイル名」
 export function pickSettings(paths, model) {
   const split = p => { const i = p.lastIndexOf('/'); return [key(p.slice(0, i + 1)), key(p.slice(i + 1))]; }, [dir, file] = split(model), all = paths.map(split), own = key(settingsName(file));
   // 近いフォルダを優先する。共通ファイルは、別のモデルの作者名や利用条件を取り違えないよう、同じフォルダか上のフォルダのものだけを使う
@@ -48,15 +48,15 @@ export function saveSettings(state) {
 }
 
 export function parseSettings(text) {
-  let s; try { s = JSON.parse(text.replace(/^\uFEFF/, '')); } catch (e) { throw new Error(`設定ファイルをJSONとして読めません（${e.message}）`); }
-  if (s?.format !== 'vssemble') throw new Error('設定ファイルの形式が違います（format が vssemble ではありません）');
-  if (s.version !== VERSION) throw new Error(`設定ファイルの版（${s.version}）に対応していません`);
+  let s; try { s = JSON.parse(text.replace(/^\uFEFF/, '')); } catch (e) { throw new Error(`差分ファイルをJSONとして読めません（${e.message}）`); }
+  if (s?.format !== 'vssemble') throw new Error('差分ファイルの形式が違います（format が vssemble ではありません）');
+  if (s.version !== VERSION) throw new Error(`差分ファイルの版（${s.version}）に対応していません`);
   return s;
 }
 
 // 書かれている項目だけを適用する。手で書いた一部だけのファイルでもよい。見つからない名前や不正な値は state.warnings で知らせる
 export function applySettings(state, s) {
-  if (isVrm1(state.doc.json)) { state.warnings.push('VRMには設定ファイルを適用しません。VRM自身の設定を引き継ぎます'); return; }
+  if (isVrm1(state.doc.json)) { state.warnings.push('VRMには差分ファイルを適用しません。VRM自身の設定を引き継ぎます'); return; }
   const { json } = state.doc, node = nodeNames(json), mat = materialNames(json), morph = morphNames(json), missing = [], invalid = [];
   const obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {}, entries = v => Object.entries(obj(v)).filter(([k]) => k !== '__proto__');
   // 値が正しければ target に入れる
@@ -100,6 +100,6 @@ export function applySettings(state, s) {
     slots(m).forEach((slot, n) => { const name = src[['texture', 'normalTexture', 'glowTexture'][n]]; if (text(name) && name && key(name) !== key(slot.file)) { if (slot.bytes) slot.embedded = { bytes: slot.bytes, file: slot.file }; slot.file = name; slot.bytes = null; } });
   }
   const few = a => a.slice(0, 5).join('、') + (a.length > 5 ? ` ほか ${a.length - 5} 件` : '');
-  if (missing.length) state.warnings.push(`設定ファイルにある次のものが、モデルに見つかりません: ${few(missing)}`);
-  if (invalid.length) state.warnings.push(`設定ファイルの次の値は正しくないため、使いませんでした: ${few(invalid)}`);
+  if (missing.length) state.warnings.push(`差分ファイルにある次のものが、モデルに見つかりません: ${few(missing)}`);
+  if (invalid.length) state.warnings.push(`差分ファイルの次の値は正しくないため、使いませんでした: ${few(invalid)}`);
 }

@@ -20,7 +20,7 @@ test('読み込んだ発光の強さを 1 に戻すと、拡張を外す', async
   const s = await open({ emissiveFactor: [1, .5, 0], extensions: { KHR_materials_emissive_strength: { emissiveStrength: 4 } } }); assert.equal(s.materials[0].look.glowStrength, 4); assert.equal(out(s).m.extensions.KHR_materials_emissive_strength.emissiveStrength, 4);
   s.materials[0].look.glowStrength = 1; assert.equal(out(s).m.extensions.KHR_materials_emissive_strength, undefined); assert.deepEqual(out(s).m.emissiveFactor, [1, .5, 0]);
 });
-test('設定ファイルの不正な見た目の値は使わない', async () => {
+test('差分ファイルの不正な見た目の値は使わない', async () => {
   const s = await open({}), before = saveSettings(s); applySettings(s, { format: 'vssemble', version: 1, materials: { x: { look: { outlineMode: '太い', outlineWidth: -1, rimColor: [1, 2], glowColor: '#fff', rimPower: '3' } } } }); assert.deepEqual(saveSettings(s), before); assert.match(s.warnings.at(-1), /x\.look\.outlineMode/);
 });
 test('色の換算は往復で変わらない', () => { for (const c of ['#000000', '#ffffff', '#0a80f3', '#010203']) assert.equal(toHex(fromHex(c)), c); assert.ok(Math.abs(fromHex('#808080')[0] - .2159) < 1e-3); });

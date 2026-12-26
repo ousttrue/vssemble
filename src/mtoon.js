@@ -1,6 +1,6 @@
 // 輪郭線、リムライト、発光。glTF の材質 ↔ 画面で編集する値（look）。色は仕様どおり線形で持つ
 const within = (lo, hi) => v => Number.isFinite(v) && v >= lo && v <= hi, color = v => Array.isArray(v) && v.length === 3 && v.every(within(0, 1));
-// 項目ごとの正しい値。設定ファイルの検証にも使う
+// 項目ごとの正しい値。差分ファイルの検証にも使う
 export const LOOK = { outlineMode: v => ['none', 'worldCoordinates', 'screenCoordinates'].includes(v), outlineWidth: within(0, 1), outlineColor: color, outlineMix: within(0, 1), rimColor: color, rimPower: within(0, 100), rimLift: within(-1, 1), glowColor: color, glowStrength: within(0, 1000) };
 const MTOON = { outlineMode: ['outlineWidthMode', 'none'], outlineWidth: ['outlineWidthFactor', 0], outlineColor: ['outlineColorFactor', [0, 0, 0]], outlineMix: ['outlineLightingMixFactor', 1], rimColor: ['parametricRimColorFactor', [0, 0, 0]], rimPower: ['parametricRimFresnelPowerFactor', 5], rimLift: ['parametricRimLiftFactor', 0] }; // [MToon 1.0 の名前, 仕様の既定値]
 // 名前で画像を結び付ける枠。素材そのものが基本色の枠を兼ねる

@@ -53,13 +53,13 @@ async function open(f) {
   try {
     const next = await openModel(f.name, await f.arrayBuffer()), config = settings[pickSettings(settings.map(pathOf), pathOf(f))];
     if (config) try { applySettings(next, parseSettings(await config.text())); next.settings = config.name; } catch (e) { next.warnings.push(`${config.name}: ${e.message}`); }
-    else if (settings.length) next.warnings.push(`設定ファイルの名前か場所がモデルと合わないため、使いませんでした（同じフォルダの ${settingsName(f.name)} か vssemble.json を使います）`);
+    else if (settings.length) next.warnings.push(`差分ファイルの名前か場所がモデルと合わないため、使いませんでした（同じフォルダの ${settingsName(f.name)} か vssemble.json を使います）`);
     next.lookAt.initial = next.lookAt.offset; state = next; gaze = { yaw: 0, pitch: 0, follow: false }; armDown = 0; active = null; tab = 'humanoid'; lastTab = { ...FIRST }; muscles.clear(); opened.clear();
     viewer ??= new Viewer($('#view')); viewer.weights = []; viewer.rotations = new Map(); viewer.swing = null; $('#arms').value = 0;
     await linkTextures(); document.body.classList.add('loaded'); await refresh(true); renderPanel();
   } finally { document.body.classList.remove('busy'); }
 }
-async function linkTextures() { let n = 0; // 設定ファイルで指定された画像がなければ、モデルに埋め込まれた画像に戻す
+async function linkTextures() { let n = 0; // 差分ファイルで指定された画像がなければ、モデルに埋め込まれた画像に戻す
   for (const m of [...state.materials.flatMap(slots), state.thumbnail]) { const f = m.file && !m.bytes && files.get(m.file.toLowerCase().normalize('NFC')); if (f) { const b = new Uint8Array(await f.arrayBuffer()); if (!imageMime(b)) continue; n += attachTexture(state, m.file, b); const mats = state.materials.filter(x => x.bytes === b && !x.alphaFixed); if (mats.length) await detectAlpha(mats, b); } }
   for (const m of state.materials.flatMap(slots)) { if (!m.bytes && m.embedded) Object.assign(m, m.embedded); delete m.embedded; }
   const read = new Map(); for (const t of state.sources?.flat() ?? []) { const key = t.file.toLowerCase().normalize('NFC'), f = !t.bytes && files.get(key); if (!f) continue; if (!read.has(key)) read.set(key, new Uint8Array(await f.arrayBuffer())); if (imageMime(read.get(key))) t.bytes = read.get(key); } // 「モデル詳細」に出す元の画像
@@ -77,15 +77,16 @@ const fail = e => { console.error(e); notice(e.message || '読み込みに失敗
 function status() {
   if (!state) return; const { errors, warnings } = check(state), all = [...errors.map(t => ['error', t]), ...[...state.warnings, ...warnings].map(t => ['warn', t])];
   $('#issues').replaceChildren(...all.map(([k, t]) => h('li', { className: k }, h('b', {}, k === 'error' ? '要修正' : '確認'), ' ', t))); $('#issues').hidden = !all.length;
-  $('#save').hidden = isVrm(); $('#save').title = `編集した内容を ${settingsName(state.name)} に保存します`; $('#export').disabled = errors.length > 0; $('#ready').textContent = errors.length ? `書き出すには ${errors.length} 件の修正が必要です` : 'VRM 1.0として書き出せます';
+  $('#export').title = isVrm() ? '' : `差分ファイル（${settingsName(state.name)}）も一緒に保存します`; $('#export').disabled = errors.length > 0; $('#ready').textContent = errors.length ? `書き出すには ${errors.length} 件の修正が必要です` : 'VRM 1.0として書き出せます';
   for (const [k, re] of [['springs', /^揺れもの/], ['humanoid', /^(?!揺れもの).*(ボーン|スキン|左|右|胸|向い)/], ['meta', /入力|URL/]]) document.querySelector(`[data-tab=${k}]`)?.classList.toggle('bad', errors.some(e => re.test(e)));
   $('[data-group=setup]').classList.toggle('bad', errors.length > 0); // 「モデル詳細」を見ていても気付けるようにする
 }
 function download(blob, name) { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); return a; }
 const isVrm = () => state.info.format.startsWith('VRM');
-function saveJson() { const a = download(new Blob([JSON.stringify(saveSettings(state), null, 2)], { type: 'application/json' }), settingsName(state.name)); $('#ready').textContent = `${a.download} を保存しました`; }
-function exportVrm() {
-  try { const blob = new Blob([buildVrm(state)], { type: 'model/gltf-binary' }), a = download(blob, (state.meta.name.trim().replace(/[\\/:*?"<>|]/g, '_') || 'avatar') + '.vrm'); notice(''); $('#ready').textContent = `${a.download}（${(blob.size / 1048576).toFixed(2)} MB）を書き出しました`; } catch (e) { fail(e); }
+const diffBlob = () => new Blob([JSON.stringify(saveSettings(state), null, 2)], { type: 'application/json' });
+function saveDiff() { const a = download(diffBlob(), settingsName(state.name)); $('#ready').textContent = `${a.download} を保存しました`; }
+function exportVrm() { // VRM を読み込んだときは、VRM 自身が設定を持つので差分ファイルは付けない
+  try { const blob = new Blob([buildVrm(state)], { type: 'model/gltf-binary' }), diff = isVrm() ? null : diffBlob(), a = download(blob, (state.meta.name.trim().replace(/[\\/:*?"<>|]/g, '_') || 'avatar') + '.vrm'), b = diff && download(diff, settingsName(state.name)); notice(''); $('#ready').textContent = `${a.download}（${(blob.size / 1048576).toFixed(2)} MB）${b ? `と ${b.download} ` : ''}を書き出しました`; } catch (e) { fail(e); }
 }
 
 // ---- パネル
@@ -147,7 +148,7 @@ const panels = {
     return [h('h2', {}, '読み込んだモデル'), h('dl', {}, row('ファイル', state.name), row('形式', state.info.format), row('頂点 / 三角形', `${n(v)} / ${n(t)}`), row('割り当て済みボーン', `${Object.keys(state.map).length} 本`), row('モーフ', `${listMorphs(j).length} 個`), p.headY !== null && row('頭ボーンの高さ', `${p.headY.toFixed(2)} m`))];
   },
   basic() {
-    return [h('h2', {}, '設定ファイル'), isVrm() ? h('p', { className: 'sub' }, 'VRM は設定を自身の中に持っているので、設定ファイルは使いません。編集した内容は「VRMを書き出す」で残せます。') : [h('p', {}, state.settings ? `${state.settings} を適用しています。` : '下の「設定を保存」で編集した内容を保存すると、次に読み込むときに使えます。'), h('p', { className: 'sub' }, `${settingsName(state.name)} をモデルと同じフォルダに置き、「フォルダを開く」で読み込むと自動で適用します。なければ vssemble.json を使います。`)]];
+    return [h('h2', {}, '差分ファイル'), isVrm() ? h('p', { className: 'sub' }, 'VRM は設定を自身の中に持っているので、差分ファイルは使いません。編集した内容は「VRMを書き出す」で残せます。') : [h('p', {}, state.settings ? `${state.settings} を適用しています。` : '「VRMセットアップ」の内容を、元のモデルとは別に記録するファイルです。次に同じモデルを読み込むときに使えます。'), h('button', { onclick: saveDiff }, '差分を保存'), h('p', { className: 'sub' }, '「VRMを書き出す」でも、VRM と一緒に保存します。ブラウザが複数ファイルのダウンロードの許可を求めたら、許可してください。'), h('p', { className: 'sub' }, `${settingsName(state.name)} をモデルと同じフォルダに置き、「フォルダを開く」で読み込むと自動で適用します。なければ vssemble.json を使います。`)]];
   },
   nodes() { // 元の glTF のノードの木。選ぶとプレビューで強調する
     const nodes = listNodes(state.doc, state.map), n = v => v.toLocaleString(), row = (a, b) => [h('dt', {}, a), h('dd', {}, b)]; let open = null;
@@ -289,4 +290,4 @@ for (const row of document.querySelectorAll('[role=tablist]')) { const tabs = [.
 $('#skeleton').addEventListener('change', () => { if (state) showSkeleton(); }); // パネルを作り直すと、動かしたモーフが初期値に戻る
 $('#arms').addEventListener('input', e => { armDown = +e.target.value; applyPose(); });
 $('#view').addEventListener('pointermove', follow); $('#front').addEventListener('click', () => viewer.turn(0)); $('#side').addEventListener('click', () => viewer.turn(Math.PI / 2)); $('#fit').addEventListener('click', () => viewer.frame()); $('#face').addEventListener('click', () => { const w = viewer.world[state.map.head]; if (w) viewer.frame([w[12], w[13] + 0.08, w[14]]); });
-$('#export').addEventListener('click', exportVrm); $('#save').addEventListener('click', saveJson);
+$('#export').addEventListener('click', exportVrm);

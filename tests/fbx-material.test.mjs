@@ -30,6 +30,6 @@ test('画像を名前で結び付けて書き出し、見つからない間は�
   assert.deepEqual([m.normalTexture, m.emissiveTexture, m.emissiveFactor], [{ scale: .5, index: 0 }, { index: 1 }, [1, 1, 1]]); assert.equal(json.images.length, 2); assert.equal(check(s).warnings.filter(w => /未読み込み/.test(w)).length, 0); // 同じ画像は 1 つにまとめる
   s.materials[0].shading = 'unlit'; assert.equal(compose(s).json.materials[0].normalTexture, undefined);
 });
-test('画像の割り当てを設定ファイルに保存する', async () => {
+test('画像の割り当てを差分ファイルに保存する', async () => {
   const a = await state(), b = await state(); a.materials[0].maps.normal.file = 'new.png'; const old = b.materials[0].maps.normal; old.bytes = PNG(3); applySettings(b, saveSettings(a)); assert.deepEqual([old.file, old.bytes, old.embedded.file], ['new.png', null, 'N.png']); assert.deepEqual(saveSettings(b), saveSettings(a));
 });

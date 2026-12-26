@@ -15,6 +15,7 @@ FBX / GLB の人型モデルを VRM 1.0 に変換するブラウザアプリ。G
 - ノード（node）：glTF のノード。木構造と TRS を持つ。揺れものの対象やプレビューの線もノードと呼ぶ。
 - ジョイント（joint）：スキニングでウェイトを割り当てる先の点。`skins[].joints` に入っているノード。
 - ボーン（bone）：ヒューマノイドのボーン。head と tail の組で、長さを持つ。`state.map` はボーン名から head のノードを引く。tail と長さは `bones.js` の `boneSpans` で求め、`state` には持たない。
+- 差分ファイル：編集した内容を記録する `モデル名.vssemble.json`。「設定ファイル」とは呼ばない。
 
 VRM の仕様にある名前（`humanBones`、SpringBone の `joints`）は、仕様のまま使う。SpringBone の joint を指すときは「SpringBone の joint」と書き、スキンのジョイントと区別する。
 
@@ -59,7 +60,7 @@ Python のサーバーは使わない。
 - 輪郭線、リムライト、発光は `mtoon.js` の `look` に持ち、`compose` は `state.doc` の値から変えた項目だけを書く。色は線形で持ち、画面の色選択とは `toHex` / `fromHex` で換算する。
 - 素材の画像は、基本色を素材自身（`file` / `bytes`）に、法線マップと発光を `maps` に持つ。名前で結び付ける処理は `slots(m)` ですべての枠を回す。
 - サムネイルは、新しく指定した画像を `state.thumbnail` に、読み込んだ VRM の画像の番号を `meta.thumbnailImage` に持つ。前者を優先する。
-- 設定ファイル（`settings.js`）はノードなどを番号でなく名前で記録する。編集できる項目を `state` に足したら、`saveSettings` と `applySettings` にも足す。形式を互換性なく変えるときは `VERSION` を上げる。
+- 差分ファイル（`settings.js`）はノードなどを番号でなく名前で記録する。編集できる項目を `state` に足したら、`saveSettings` と `applySettings` にも足す。形式を互換性なく変えるときは `VERSION` を上げる。
 - `compose` は `state.doc` を変更しない。例外的に `pose.js` の姿勢補正だけが `state.doc.json` を直接書き換える。
 - `main.js` で `state` を変えたら、出力の見た目に関わる変更は `refresh()`（`compose` からやり直す）、検査結果だけなら `status()`、パネルの表示項目が変わるなら `renderPanel()` を呼ぶ。
 - タブは2階層。「モデル詳細」（`data-in="detail"`）は読み込んだモデルを見るだけで `state` を変えない。編集は「VRMセットアップ」（`data-in="setup"`）に置く。元のマテリアルは `state.doc` と、FBX の元の画像を持つ `state.sources` から `materials.js` で作り、編集後の `state.materials` は使わない。
