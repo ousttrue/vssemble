@@ -24,6 +24,7 @@ VRM の仕様にある名前（`humanBones`、SpringBone の `joints`）は、�
 Node.js 22.12 以降を使う。
 
 - `npm run dev` — Vite の開発サーバー
+- `npm run local -- モデル.fbx` — ローカル作業モード。モデルを開いて始め、VRM と差分ファイルを隣（`--out` で変更）に上書きする
 - `npm run build` — `dist/` に出力（コミットしない）
 - `npm run preview` — ビルド結果の確認
 - `npm test` — Node.js 標準のテスト。Vite は不要
@@ -70,6 +71,7 @@ Python のサーバーは使わない。
 - 視線の計算は `lookat.js` に置く。`offsetFromHeadBone` は頭ボーンのローカル座標で、画面では `toModel` / `toHead` でモデル空間の向きに換算する。`lookAt.offset` は画面で決めた値、`lookAt.raw.offset` は読み込んだ値、どちらもなければ両目の中点。`horizontal` / `vertical` は `outputScale`、`horizontalInput` / `verticalInput` は `inputMaxValue`。
 - 表情とモーフの確認（`setWeights`。初期ウェイトに加算し、素材の変化も当てる）、腕の上げ下げ、視線、マッスルの確認（`setRotations`。軸は初期姿勢のモデル空間で書き、祖先の回転について動く）、左右に回す揺れの確認（`startSwing`）はプレビュー専用で、書き出しには影響しない。
 - 画面の文言は日本語で書き、`i18n.js` の `tr` を付ける。出したあとも残る警告やエラーは `msg`、その中に入れる部品は `part`。ノード名やモーフ名など、モデル由来の文字列には付けない。英語は `en.js` の対訳表に足す（漏れは `tests/i18n.test.mjs` が調べる）。種類名などの表は日本語のまま持ち、表示するときに `tr` を通す。
+- ローカル作業モードは、サーバー側を `local/`、画面側を `src/local.js` に置く。`main.js` では `LOCAL`（`import.meta.env.DEV` を含む）で囲み、公開用のビルドに通信の処理を残さない。サーバーは同じオリジンからの要求だけを受け、書き込むのは決まったパスの VRM と差分ファイルだけ。入力のモデルは上書きしない。差分ファイルが読み込んだときと違えば、どちらも上書きしない。
 - DOM に触れてよいのは `main.js` と `viewer.js` だけ。ほかは Node.js でもそのまま動くように保つ。
 
 ## 守ること

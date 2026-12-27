@@ -19,6 +19,7 @@ import { toTPose, inspectPose } from './pose.js';
 import { LOOKS, aim, autoOffset, eyeAngles, eyeQuat, guide, toHead, toModel, lookAtOf, lookBinds, lookWeights } from './lookat.js';
 import * as M from './math.js';
 import { Viewer } from './viewer.js';
+import { loadLocal, saveLocal, saveLocalVrm } from './local.js';
 
 const $ = s => document.querySelector(s);
 function h(tag, attrs = {}, ...kids) {
@@ -62,6 +63,7 @@ async function open(f) {
     next.lookAt.initial = next.lookAt.offset; state = next; gaze = { yaw: 0, pitch: 0, follow: false }; armDown = 0; active = null; tab = 'humanoid'; lastTab = { ...FIRST }; muscles.clear(); opened.clear();
     viewer ??= new Viewer($('#view')); viewer.weights = []; viewer.effects = []; viewer.rotations = new Map(); viewer.swing = null; $('#arms').value = 0;
     await linkTextures(); document.body.classList.add('loaded'); await refresh(true); renderPanel();
+    if (LOCAL && f.local) { next.local = { ...f.local, base: next.settings === f.local.name ? f.local.base : '' }; next.saved = diffText(next); if (tab === 'basic') renderPanel(); } // 読めなかった差分ファイルは base を空にして、上書きを防ぐ
   } finally { document.body.classList.remove('busy'); }
 }
 const converted = new WeakMap(), readImage = f => { if (!converted.has(f)) converted.set(f, f.arrayBuffer().then(b => toImage(new Uint8Array(b)))); return converted.get(f); }; // TGA の変換は重いので、ファイルごとに一度だけ行う
@@ -89,10 +91,21 @@ function status() {
 }
 function download(blob, name) { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); return a; }
 const isVrm = () => state.info.format.startsWith('VRM');
-const diffBlob = () => new Blob([JSON.stringify(saveSettings(state), null, 2)], { type: 'application/json' });
-function saveDiff() { const a = download(diffBlob(), settingsName(state.name)); $('#ready').textContent = tr`${a.download} を保存しました`; }
-function exportVrm() { // VRM を読み込んだときは、VRM 自身が設定を持つので差分ファイルは付けない
-  try { const blob = new Blob([buildVrm(state)], { type: 'model/gltf-binary' }), diff = isVrm() ? null : diffBlob(), a = download(blob, (state.meta.name.trim().replace(/[\\/:*?"<>|]/g, '_') || 'avatar') + '.vrm'), b = diff && download(diff, settingsName(state.name)); notice(''); $('#ready').textContent = tr`${a.download}（${(blob.size / 1048576).toFixed(2)} MB）${b ? tr`と ${b.download} ` : ''}を書き出しました`; } catch (e) { fail(e); }
+const LOCAL = import.meta.env.DEV && !!$('meta[name=vssemble-local]'); // ローカル作業モード（npm run local）。公開用のビルドでは常に false
+const diffText = s => JSON.stringify(saveSettings(s), null, 2);
+let saving = Promise.resolve();
+function writeDiff() { // 差分ファイルを保存し、名前を返す。ローカル作業モードでは、決まったパスに上書きする
+  const s = state; if (!LOCAL || !s.local) return download(new Blob([diffText(s)], { type: 'application/json' }), settingsName(s.name)).download;
+  const run = saving.then(async () => { const text = diffText(s); await saveLocal(s.local, text); s.saved = text; s.settings = s.local.name; return s.local.name; }); saving = run.catch(() => {}); return run; // 続けて保存しても、順に書く
+}
+async function saveDiff() { try { const name = await writeDiff(); notice(''); if (tab === 'basic') renderPanel(); $('#ready').textContent = tr`${name} を保存しました`; } catch (e) { fail(e); } }
+async function exportVrm() { // VRM を読み込んだときは、VRM 自身が設定を持つので差分ファイルは付けない
+  try {
+    const s = state, blob = new Blob([buildVrm(s)], { type: 'model/gltf-binary' }), text = LOCAL && s.local && diffText(s); let name, diff = '';
+    if (LOCAL && s.local) { if (!isVrm()) diff = await writeDiff(); await saveLocalVrm(s.local, blob); name = s.local.vrm; s.saved = text; if (tab === 'basic') renderPanel(); } // 差分ファイルを上書きできなければ、VRM も書かない
+    else { name = download(blob, (s.meta.name.trim().replace(/[\\/:*?"<>|]/g, '_') || 'avatar') + '.vrm').download; if (!isVrm()) diff = await writeDiff(); }
+    notice(''); $('#ready').textContent = tr`${name}（${(blob.size / 1048576).toFixed(2)} MB）${diff ? tr`と ${diff} ` : ''}を書き出しました`;
+  } catch (e) { fail(e); }
 }
 
 // ---- パネル
@@ -156,7 +169,7 @@ const panels = {
     return [h('h2', {}, tr('読み込んだモデル')), h('dl', {}, row(tr('ファイル'), state.name), row(tr('形式'), state.info.format), row(tr('頂点 / 三角形'), `${n(v)} / ${n(t)}`), row(tr('割り当て済みボーン'), tr`${Object.keys(state.map).length} 本`), row(tr('モーフ'), tr`${listMorphs(j).length} 個`), p.headY !== null && row(tr('頭ボーンの高さ'), `${p.headY.toFixed(2)} m`))];
   },
   basic() {
-    return [h('h2', {}, tr('差分ファイル')), isVrm() ? h('p', { className: 'sub' }, tr('VRM は設定を自身の中に持っているので、差分ファイルは使いません。編集した内容は「VRMを書き出す」で残せます。')) : [h('p', {}, state.settings ? tr`${state.settings} を適用しています。` : tr('「VRMセットアップ」の内容を、元のモデルとは別に記録するファイルです。次に同じモデルを読み込むときに使えます。')), h('button', { onclick: saveDiff }, tr('差分を保存')), h('p', { className: 'sub' }, tr('「VRMを書き出す」でも、VRM と一緒に保存します。ブラウザが複数ファイルのダウンロードの許可を求めたら、許可してください。')), h('p', { className: 'sub' }, tr`${settingsName(state.name)} をモデルと同じフォルダに置き、「フォルダを開く」で読み込むと自動で適用します。なければ vssemble.json を使います。`)]];
+    return [h('h2', {}, tr('差分ファイル')), isVrm() ? h('p', { className: 'sub' }, tr('VRM は設定を自身の中に持っているので、差分ファイルは使いません。編集した内容は「VRMを書き出す」で残せます。')) : [h('p', {}, state.settings ? tr`${state.settings} を適用しています。` : tr('「VRMセットアップ」の内容を、元のモデルとは別に記録するファイルです。次に同じモデルを読み込むときに使えます。')), h('button', { onclick: saveDiff }, tr('差分を保存')), LOCAL && state.local ? h('p', { className: 'sub' }, tr`${state.local.path} に上書きします。Ctrl+S（Mac は ⌘S）でも保存できます。「VRMを書き出す」では、${state.local.vrm} も上書きします。`) : [h('p', { className: 'sub' }, tr('「VRMを書き出す」でも、VRM と一緒に保存します。ブラウザが複数ファイルのダウンロードの許可を求めたら、許可してください。')), h('p', { className: 'sub' }, tr`${settingsName(state.name)} をモデルと同じフォルダに置き、「フォルダを開く」で読み込むと自動で適用します。なければ vssemble.json を使います。`)]]];
   },
   nodes() { // 元の glTF のノードの木。選ぶとプレビューで強調する
     const nodes = listNodes(state.doc, state.map), n = v => v.toLocaleString(), row = (a, b) => [h('dt', {}, a), h('dd', {}, b)]; let open = null;
@@ -328,3 +341,10 @@ $('#skeleton').addEventListener('change', () => { if (state) showSkeleton(); });
 $('#arms').addEventListener('input', e => { armDown = +e.target.value; applyPose(); });
 $('#view').addEventListener('pointermove', follow); $('#front').addEventListener('click', () => viewer.turn(0)); $('#side').addEventListener('click', () => viewer.turn(Math.PI / 2)); $('#fit').addEventListener('click', () => viewer.frame()); $('#face').addEventListener('click', () => { const w = viewer.world[state.map.head]; if (w) viewer.frame([w[12], w[13] + 0.08, w[14]]); });
 $('#export').addEventListener('click', exportVrm);
+
+// ---- ローカル作業モード。引数で決めたモデルを開き、保存していない編集があれば閉じる前に確かめる
+if (LOCAL) {
+  document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); if (state && !isVrm() && !e.repeat) saveDiff(); } });
+  window.addEventListener('beforeunload', e => { if (state?.local && diffText(state) !== state.saved) e.preventDefault(); });
+  loadLocal().then(receive).catch(fail);
+}
